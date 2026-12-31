@@ -2204,7 +2204,7 @@ static lv_obj_t *make_list_row(const char *title_txt, const char *sub_txt,
 	if (flat) {
 		lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
 		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_radius(row, 8, 0);
+		lv_obj_set_style_radius(row, 12, 0);
 	}
 	lv_obj_set_style_pad_left(row, compact ? 7 : 18, 0);
 	lv_obj_set_style_pad_right(row, compact ? 3 : 12, 0);
@@ -2364,7 +2364,7 @@ static lv_obj_t *make_list_row(const char *title_txt, const char *sub_txt,
 	lv_obj_set_style_border_width(menu, 0, 0);
 	lv_obj_set_style_shadow_width(menu, 0, 0);
 	lv_obj_set_style_pad_all(menu, 0, 0);
-	lv_obj_set_style_radius(menu, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(menu, 12, 0);
 	lv_obj_set_scrollable(menu, false);
 	lv_obj_set_event_bubble(menu, false);
 	lv_obj_add_event_cb(menu, row_menu_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)index);
@@ -3815,7 +3815,7 @@ static lv_obj_t *make_list_corner_button(gui_config_t *cfg, int slot,
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_pad_all(btn, 0, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 12, 0);
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_t *ic = lv_image_create(btn);
 	icon_box(ic, glyph, bp_pick(20, 26));
@@ -3903,7 +3903,7 @@ static void add_load_more_row(void) {
 	lv_obj_set_height(row, bp_is_tempotec_v1() ? 48 : 60);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 10, 0);
+	lv_obj_set_style_radius(row, 12, 0);
 	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_all(row, 6, 0);
@@ -4188,18 +4188,28 @@ static void icon_box(lv_obj_t *icon, const lv_image_dsc_t *src, int box) {
 
 static void paint_tabs(void) {
 	const theme_palette_t *pal = theme();
+	lv_color_t active_ink = theme_on_primary_container();
 	for (int i = 0; i < AMP_TAB_COUNT; i++) {
 		if (!tab_icon[i] || !tab_label[i]) {
 			continue;
 		}
 		bool on = i == (int)active_tab;
-		lv_obj_set_style_image_recolor(tab_icon[i], on ? pal->accent : pal->text_secondary, 0);
+		lv_obj_t *b = tab_btn[i];
+		if (b) {
+			lv_obj_set_style_bg_color(b, theme_primary_container(), 0);
+			lv_obj_set_style_bg_opa(b, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+			lv_obj_set_style_radius(b, 12, 0);
+		}
+		lv_obj_set_style_image_recolor(tab_icon[i], on ? active_ink : pal->text_secondary, 0);
 		lv_obj_set_style_image_recolor_opa(tab_icon[i], LV_OPA_COVER, 0);
-		lv_obj_set_style_text_color(tab_label[i], on ? pal->accent : pal->text_secondary, 0);
+		lv_obj_set_style_text_color(tab_label[i], on ? active_ink : pal->text_secondary, 0);
 	}
 	if (user_icon) {
-		lv_obj_set_style_image_recolor(user_icon, pal->accent, 0);
+		lv_obj_set_style_image_recolor(user_icon, active_ink, 0);
 		lv_obj_set_style_image_recolor_opa(user_icon, LV_OPA_COVER, 0);
+	}
+	if (user_btn) {
+		lv_obj_set_style_bg_color(user_btn, theme_primary_container(), 0);
 	}
 }
 
@@ -4446,7 +4456,7 @@ static void shelf_retry_button(amp_tab_t tab) {
 	lv_obj_set_size(btn, lv_pct(100), bp_pick(42, 64));
 	lv_obj_add_style(btn, &theme_style_card, 0);
 	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(btn, 10, 0);
+	lv_obj_set_style_radius(btn, 12, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_pad_all(btn, 8, 0);
@@ -4616,7 +4626,7 @@ static void lib_recent_album_row(const ampapi_song_t *song, int index, int *art_
 	if (compact && theme_uses_function_glyphs()) {
 		lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
 		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_radius(row, 8, 0);
+		lv_obj_set_style_radius(row, 12, 0);
 	}
 	lv_obj_set_style_pad_left(row, compact ? 7 : 14, 0);
 	lv_obj_set_style_pad_right(row, compact ? 7 : 12, 0);
@@ -4693,7 +4703,7 @@ static void build_library_tab(void) {
 		if (bp_is_tempotec_v1() && theme_uses_function_glyphs()) {
 			lv_obj_set_style_bg_opa(card, LV_OPA_TRANSP, 0);
 			lv_obj_set_style_border_width(card, 0, 0);
-			lv_obj_set_style_radius(card, 8, 0);
+			lv_obj_set_style_radius(card, 12, 0);
 		}
 		lv_obj_set_style_pad_left(card, 12, 0);
 		lv_obj_set_style_pad_right(card, 10, 0);
@@ -4897,7 +4907,7 @@ static void build_search_tab(void) {
 		lv_obj_set_size(tile, tile_w, bp_pick(56, 76));
 		lv_obj_add_style(tile, &theme_style_card, 0);
 		lv_obj_add_style(tile, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(tile, 10, 0);
+		lv_obj_set_style_radius(tile, 12, 0);
 		lv_obj_set_style_border_width(tile, 0, 0);
 		lv_obj_set_style_shadow_width(tile, 0, 0);
 		lv_obj_set_style_pad_hor(tile, 10, 0);
@@ -5099,7 +5109,7 @@ static void offline_download_row(const amp_offline_entry_t *entry, int index) {
 	if (flat) {
 		lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
 		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_radius(row, 8, 0);
+		lv_obj_set_style_radius(row, 12, 0);
 	}
 	lv_obj_set_style_pad_left(row, compact ? 8 : 14, 0);
 	lv_obj_set_style_pad_right(row, compact ? 8 : 12, 0);
@@ -5302,9 +5312,10 @@ static void build_main_ui(gui_config_t *cfg) {
 
 	user_btn = lv_btn_create(amp_screen);
 	settingsrow_place_corner_button(user_btn, cfg, 0);
-	lv_obj_add_style(user_btn, &theme_style_card, 0);
 	lv_obj_add_style(user_btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(user_btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(user_btn, theme_primary_container(), 0);
+	lv_obj_set_style_bg_opa(user_btn, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(user_btn, 12, 0);
 	lv_obj_set_style_border_width(user_btn, 0, 0);
 	lv_obj_set_style_shadow_width(user_btn, 0, 0);
 	lv_obj_set_style_pad_all(user_btn, 0, 0);
@@ -5353,7 +5364,9 @@ static void build_main_ui(gui_config_t *cfg) {
 	lv_obj_t *signin = lv_btn_create(welcome_layer);
 	lv_obj_set_size(signin, bp_pick(160, 220), bp_pick(44, 60));
 	lv_obj_add_style(signin, &theme_style_accent_bg, 0);
-	lv_obj_set_style_radius(signin, 22, 0);
+	lv_obj_set_style_radius(signin, 12, 0);
+	lv_obj_set_style_bg_color(signin, theme_primary_container(), 0);
+	lv_obj_set_style_text_color(signin, theme_on_primary_container(), 0);
 	lv_obj_set_style_border_width(signin, 0, 0);
 	lv_obj_set_style_shadow_width(signin, 0, 0);
 	lv_obj_set_style_pad_all(signin, 0, 0);
@@ -5361,6 +5374,7 @@ static void build_main_ui(gui_config_t *cfg) {
 	lv_obj_t *signin_lbl = lv_label_create(signin);
 	lv_label_set_text(signin_lbl, tr("amp_sign_in"));
 	lv_obj_set_style_text_font(signin_lbl, &font_ui_18, 0);
+	lv_obj_set_style_text_color(signin_lbl, theme_on_primary_container(), 0);
 	lv_obj_center(signin_lbl);
 	lv_obj_t *note = lv_label_create(welcome_layer);
 	lv_label_set_text(note, tr("amp_signin_note"));
@@ -5402,6 +5416,7 @@ static void build_main_ui(gui_config_t *cfg) {
 	lv_obj_set_size(tabbar, lv_pct(100), AMP_TABBAR_H);
 	lv_obj_align(tabbar, LV_ALIGN_BOTTOM_MID, 0, 0);
 	lv_obj_add_style(tabbar, &theme_style_panel, 0);
+	lv_obj_set_style_bg_color(tabbar, theme_surface_container_low(), 0);
 	lv_obj_set_style_radius(tabbar, 0, 0);
 	lv_obj_set_style_border_width(tabbar, 0, 0);
 	lv_obj_set_style_pad_all(tabbar, 0, 0);
@@ -5419,8 +5434,10 @@ static void build_main_ui(gui_config_t *cfg) {
 		lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
 		lv_obj_set_style_border_width(btn, 0, 0);
 		lv_obj_set_style_shadow_width(btn, 0, 0);
-		lv_obj_set_style_radius(btn, 0, 0);
+		lv_obj_set_style_radius(btn, 12, 0);
 		lv_obj_set_style_pad_all(btn, 0, 0);
+		lv_obj_set_style_margin_hor(btn, 1, 0);
+		lv_obj_set_style_margin_ver(btn, 3, 0);
 		lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
 		lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
 							  LV_FLEX_ALIGN_CENTER);

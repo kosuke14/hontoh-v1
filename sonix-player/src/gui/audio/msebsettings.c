@@ -76,7 +76,7 @@ static lv_obj_t *make_range_pill(lv_obj_t *parent, const char *text, int range) 
 	// Tight, because "-100 +100" is a wide label and all three have to fit
 	// the card without the last one running off its right edge.
 	lv_obj_set_style_pad_hor(btn, 10, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // the Adwaita pill, like the clock position
+	lv_obj_set_style_radius(btn, 12, 0); // the Adwaita pill, like the clock position
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, range_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)range);

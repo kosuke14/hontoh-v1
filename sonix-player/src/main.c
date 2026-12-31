@@ -1,4 +1,5 @@
 #include "lvgl/lvgl.h"
+#include "tron/tron.h"
 // Touch indev state reset when flushing the panel (see panel_touch_flush()).
 #include "lvgl/src/indev/lv_indev_private.h"
 
@@ -79,6 +80,7 @@
 #include "src/system/listenbrainz/listenbrainz.h"
 #include "src/system/library/library.h"
 #include "src/system/core/logging.h"
+#include "src/system/core/migration.h"
 #include "src/system/pet/petwatch.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/library/listeningstats.h"
@@ -1569,9 +1571,9 @@ static void fb_pan_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *
 }
 
 static lv_display_t *try_panned_display(void) {
-	fb_fd = open("/dev/fb0", O_RDWR);
+	fb_fd = open(bp_fb_path(), O_RDWR);
 	if (fb_fd < 0) {
-		perror("fb: /dev/fb0");
+		perror("fb: framebuffer");
 		return NULL;
 	}
 
@@ -2059,7 +2061,7 @@ static lv_display_t *init_target_display(void) {
 			fprintf(stderr, "Error: Failed to create Linux framebuffer display\n");
 			return NULL;
 		}
-		lv_linux_fbdev_set_file(disp, "/dev/fb0");
+		lv_linux_fbdev_set_file(disp, bp_fb_path());
 	}
 
 	// The panel as the kernel describes it, not by its number; event1 and then
@@ -2073,9 +2075,9 @@ static lv_display_t *init_target_display(void) {
 		}
 	}
 	if (!touch) {
-		touch = touch_evdev_create("/dev/input/event1");
+		touch = touch_evdev_create(bp_touch_event());
 		if (touch) {
-			snprintf(fb_touch_node, sizeof(fb_touch_node), "%s", "/dev/input/event1");
+			snprintf(fb_touch_node, sizeof(fb_touch_node), "%s", bp_touch_event());
 		}
 	}
 	if (!touch) {
@@ -2140,6 +2142,9 @@ static void limit_realtime_share(void) {
 #endif
 
 int main(int argc, char **argv) {
+	// Bring up the Hontoh µITRON kernel before any task, mutex or timer.
+	tron_kernel_init();
+
 	// On this device dying means rebooting (see above).
 	install_signal_guards();
 
@@ -2155,7 +2160,7 @@ int main(int argc, char **argv) {
 
 	logging_init();
 
-	printf("Starting sonix_player...\n");
+	printf("Starting sonix_player on %s...\n", tron_kernel_version());
 
 	// After logging_init and not before it: both of these say what they did,
 	// and anything printed before the log is holding output goes to whatever
@@ -2185,20 +2190,40 @@ int main(int argc, char **argv) {
 
 	// Settings live on the UBIFS partition, the one writable place that is
 	// always present: the rootfs is read-only and the card may be missing.
-	// SONIX_CONFIG points it somewhere else for the host build and for testing.
+	// Hontoh keeps its settings under /usr/data/hontoh/ so they can be migrated
+	// cleanly from SonixOS and from the stock TempoTec firmware.
+	// SONIX_CONFIG points them somewhere else for the host build and testing.
 	const char *config_file = getenv("SONIX_CONFIG");
+	bool new_config_missing = false;
 #ifndef HOST_BUILD
 	if (!config_file) {
-		config_file = "/usr/data/device_config.ini";
+		config_file = "/usr/data/hontoh/device_config.ini";
+		hontoh_mkdir_parent(config_file);
+		struct stat config_st;
+		new_config_missing = stat(config_file, &config_st) != 0;
 	}
-	struct stat config_st;
-	bool first_start = stat(config_file, &config_st) != 0;
+	struct stat config_st2;
+	bool first_start = stat(config_file, &config_st2) != 0;
+#endif
+#ifdef HOST_BUILD
+	{
+		struct stat config_st;
+		new_config_missing = (!config_file || stat(config_file, &config_st) != 0);
+	}
 #endif
 	config_init(config_file);
+#ifndef HOST_BUILD
+	// Import SonixOS and stock-firmware settings before anything reads them.
+	hontoh_migrate_settings(config_file, new_config_missing);
+#endif
 	volumestep_init();
 #ifndef HOST_BUILD
-	// Before the card is mounted and before either radio starts.
+	// Before the card is mounted and before either radio starts. On a first
+	// start over the stock firmware this clears the old stock data while the
+	// imported settings stay in memory; the config is then written back below.
 	factoryreset_clear_stock_data(first_start);
+	hontoh_mkdir_parent(config_file);
+	config_save();
 #endif
 
 	// The reader's own file, beside the settings. SONIX_EBOOK_CONFIG moves it for
@@ -2208,7 +2233,9 @@ int main(int argc, char **argv) {
 	const char *ebook_file = getenv("SONIX_EBOOK_CONFIG");
 #ifndef HOST_BUILD
 	if (!ebook_file) {
-		ebook_file = "/usr/data/ebook_config.ini";
+		ebook_file = "/usr/data/hontoh/ebook_config.ini";
+		hontoh_mkdir_parent(ebook_file);
+		hontoh_migrate_ebook("/usr/data/ebook_config.ini", ebook_file);
 	}
 #endif
 	config_store_init(config_ebook_store(), ebook_file);
@@ -2771,16 +2798,16 @@ int main(int argc, char **argv) {
 		.max_brightness_path = NULL,
 		.blank_path = NULL,
 #else
-		.brightness_path = "/sys/class/backlight/backlight_pwm0/brightness",
-		.max_brightness_path = "/sys/class/backlight/backlight_pwm0/max_brightness",
+		.brightness_path = bp_backlight_brightness(),
+		.max_brightness_path = bp_backlight_max(),
 		// Screen on/off via the framebuffer blank node -- the same mechanism
 		// Rockbox's HiBy port uses. Writing here powers the backlight, panel,
 		// and touch controller together, and is reliably reversible.
-		.blank_path = "/sys/class/graphics/fb0/blank",
+		.blank_path = bp_blank_path(),
 		// The suspend-to-RAM prototype writes "mem" here. NULL on the host
 		// build like every other device path, so nothing touches the
 		// developer's own machine.
-		.power_state_path = "/sys/power/state",
+		.power_state_path = bp_power_state_path(),
 #endif
 		.brightness = -1, // adopt the panel's current level as the on-brightness
 		// A boot out of the charging screen already left the panel up with a

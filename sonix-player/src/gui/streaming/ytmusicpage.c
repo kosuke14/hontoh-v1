@@ -2673,7 +2673,7 @@ static void build_search_page(void) {
 		lv_obj_t *pill = lv_btn_create(search_pill_row);
 		lv_obj_set_size(pill, LV_SIZE_CONTENT, pill_h);
 		lv_obj_set_style_pad_hor(pill, compact ? 12 : 22, 0);
-		lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_radius(pill, 8, 0);
 		lv_obj_set_style_shadow_width(pill, 0, 0);
 		lv_obj_set_style_border_width(pill, 0, 0);
 		lv_obj_add_event_cb(pill, search_pill_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);

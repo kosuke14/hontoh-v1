@@ -556,7 +556,7 @@ void main_menu_init(gui_config_t *cfg) {
 	lv_obj_set_flex_align(home_header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	home_title = lv_label_create(home_header);
-	lv_label_set_text(home_title, "Sonix Player");
+	lv_label_set_text(home_title, "Hontoh");
 	lv_obj_add_style(home_title, &theme_style_text, 0);
 	lv_obj_set_style_text_font(home_title, &font_ui_16, 0);
 	lv_obj_set_flex_grow(home_title, 1);
@@ -575,7 +575,7 @@ void main_menu_init(gui_config_t *cfg) {
 	lv_obj_set_pos(mini_player, cfg->padding, cfg->screen_height - cfg->padding - 38);
 	lv_obj_add_style(mini_player, &theme_style_card, 0);
 	lv_obj_add_style(mini_player, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(mini_player, 8, 0);
+	lv_obj_set_style_radius(mini_player, 12, 0);
 	mini_player_clear_edge();
 	lv_obj_set_style_pad_left(mini_player, 6, 0);
 	lv_obj_set_style_pad_right(mini_player, 6, 0);

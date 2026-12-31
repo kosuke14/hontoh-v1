@@ -1,4 +1,4 @@
-![SonixAM V1 — native Apple Music for TempoTec Variations V1](screenshots/readme-banner.png)
+![Hontoh V1 — native Apple Music for TempoTec Variations V1 on the Hontoh µITRON-based kernel](screenshots/readme-banner.png)
 
 <p align="center"><strong>iPod is back.</strong></p>
 
@@ -20,7 +20,39 @@
 
 ---
 
-This repository is originally a **TempoTec Variations V1** community port of the original **[Sonix Player](https://github.com/Jepl4r/sonix-player)** project by **[Jepl4r](https://github.com/Jepl4r)** (now **[Tartarus](https://github.com/Tartarus6)**) made for the Hiby R1 & the HiBy R3 Pro II, before it became much more than just a simple *port*, it's almost a brand new firmware and is basically Sonix but on *steroids*,perfectly optimized for v1's small little screen,with tons of features, you wouldn't have suspected your DAP could have!
+**Hontoh** (*RTOS → Real-time OS → 本当, "the real thing"*) is a community
+firmware for the **TempoTec Variations V1** built on a µITRON 4.0-based kernel.
+It ports the complete feature set of the Apple Music fork of SonixOS — native
+Apple Music with FairPlay, lossless/Hi-Res/Dolby Atmos, local playback,
+streaming services, tools, themes and every V1 fork feature — onto the Hontoh
+real-time kernel and gives the interface a Material 3 / Android 17-inspired
+redesign sized for the 240×320 touch panel.
+
+This repository is originally a **TempoTec Variations V1** community port of the original **[Sonix Player](https://github.com/Jepl4r/sonix-player)** project by **[Jepl4r](https://github.com/Jepl4r)** (now **[Tartarus](https://github.com/Tartarus6)**) made for the HiBy R1 & the HiBy R3 Pro II, extended into the Apple Music fork and now migrated to Hontoh.
+
+## Hontoh OS at a glance
+
+- **Kernel** — a portable µITRON 4.0-based real-time kernel (`kernel/`) with
+  tasks, priority-inheriting mutexes, semaphores, event flags, mailboxes,
+  memory pools, message buffers, cyclic/alarm handlers and timeouts. Every
+  player worker thread and synchronisation object is rewritten onto the µITRON
+  runtime through the compatibility layer. See [docs/HONTOH_KERNEL.md](docs/HONTOH_KERNEL.md).
+- **Settings migration** — imports settings from the current SonixOS
+  (`/usr/data/device_config.ini`, `ebook_config.ini`) and from the stock
+  TempoTec firmware (`user.ini`, `play_settings.ini`, `eq.ini`, `mseb.ini`,
+  `language.ini`, `bluetooth.ini`, ...) into `/usr/data/hontoh/`. See
+  [docs/MIGRATION.md](docs/MIGRATION.md).
+- **Material 3 / Android 17-inspired UI** — tonal surfaces, 12 px rounded
+  cards, tonal navigation indicators, chips, state layers, emphasized motion
+  and 40–44 px touch targets, adapted for the small V1 display. See
+  [docs/UI_DESIGN.md](docs/UI_DESIGN.md).
+- **Portable boards** — display, touch, backlight and audio paths come from a
+  board descriptor (`kernel/boards/`). A HiBy R1 profile is prepared for future
+  ports; see [docs/PORTING.md](docs/PORTING.md).
+- **All Apple Music fork features** — native FairPlay, Apple ID sign-in with
+  2FA, Apple Music lossless up to 24-bit/96 kHz, Dolby Atmos, synced lyrics with
+  LRCLIB fallback, Keep on card downloads, and the complete SonixOS feature
+  list below.
 
 You can try Sonix in the **[Tempotec V1](https://mr-f0xx.github.io/sonix-player-tempotec-v1/emulator/)** browser emulator I made (PC & Mobile compatible)
 Also created a Sonix V1's **[webpage.](https://mr-f0xx.github.io/sonix-player-tempotec-v1/)**
@@ -237,14 +269,18 @@ Showcase of **OLED** appearance: true black backgrounds with white as the accent
 - [Tape Deck](#tape-deck)
 - [Wi-Fi file transfer](#wi-fi-file-transfer)
 - [Download from WebDAV or FTP](#download-from-webdav-or-ftp)
+- [Build from source](#build-from-source)
 - [Build a firmware image](#build-a-firmware-image)
 - [Install or restore firmware](#install-or-restore-firmware)
+- [Hontoh kernel](docs/HONTOH_KERNEL.md)
+- [Settings migration](docs/MIGRATION.md)
+- [UI design](docs/UI_DESIGN.md)
+- [Porting](docs/PORTING.md)
 - [Streaming: Tidal, Qobuz and credentials](#streaming-tidal-qobuz-and-credentials)
 - [Apple Music](#apple-music)
 - [SoundCloud](#soundcloud)
 - [Subsonic / Gonic](#subsonic--gonic)
 - [Jellyfin](#jellyfin)
-- [Build from source](#build-from-source)
 - [Project files and documentation](#project-files-and-documentation)
 - [Collecting logs for a bug report](docs/collecting-logs.md)
 - [Credits](#credits)
@@ -265,7 +301,7 @@ The **TempoTec Variations V1**:
 | **USB** | USB Type-C (bidirectional USB DAC & USB audio out) |
 | **Firmware Package** | `v1.upt` with accompanying `v1_md5.txt` |
 
-The player UI is built with LVGL 9.6 and adapted for the V1's small display. The package is based on vendor firmware; it is **not** a Linux distribution or a kernel replacement.
+The player UI is built with LVGL 9.6 and adapted for the V1's small display. The Hontoh µITRON-based kernel owns task scheduling, synchronisation, timers, memory pools and the player runtime; the firmware package keeps TempoTec's boot chain and kernel chunks intact so the X1600 board bring-up remains compatible. See [docs/HONTOH_KERNEL.md](docs/HONTOH_KERNEL.md).
 
 ## Features
 
@@ -476,6 +512,53 @@ Use trusted Wi-Fi only: the session code controls access, but HTTP traffic is no
 
 On the V1, open **Streaming → Network folders**, choose **WebDAV** or **FTP**, and enter the server's folder URL and login. Browse albums and save a track or the current folder's music directly to microSD, under `Music/Network Downloads`. **Save and play** starts playback once the track is fully saved. If you want the password kept across reboots, turn on **Remember password** on the settings page — it is stored **unencrypted** in a private device-local file, so leave it off for a server you do not trust. See the [Network folders guide](docs/network-folders.md) for supported URLs, certificates, and download limits.
 
+## Build from source
+
+Requirements on a Linux host: `gcc`/`g++`, `make`, Python 3, `7z`,
+`squashfs-tools` (`unsquashfs`/`mksquashfs`), and the prebuilt MIPS toolchain
+under `sonix-player/rockbox-toolchain/`.
+
+```sh
+# 1. Kernel + µITRON compatibility self-tests (host)
+make -C kernel test
+
+# 2. Build the player for the TempoTec V1 (MIPS32r2)
+make -C sonix-player target            # uses BOARD=tempotec_v1 by default
+
+# 3. (Optional) prepare another board profile
+make -C sonix-player target BOARD=hiby_r1
+
+# 4. Run selected host tests
+make -C sonix-player/tests migration
+make -C sonix-player/tests ampui
+```
+
+The target build compiles the player sources against `kernel/` through
+`-Ikernel/compat` (`pthread.h` and `semaphore.h` map onto µITRON tasks and
+objects) and links the kernel core, native BSP port and board descriptor into
+`sonix-player/sonix_player`.
+
+<a id="build-a-firmware-image"></a>
+
+## Build a firmware image
+
+After `make -C sonix-player target` succeeds, package `v1.upt` and its MD5
+checksum:
+
+```sh
+cp sonix-player/sonix_player sonix-packer/sonix_player
+cp sonix-player/sonix_launch sonix-packer/sonix_launch
+cd sonix-packer
+./sonix_firmware_packer.sh
+# outputs: v1.upt and v1_md5.txt
+```
+
+`sonix-packer/` expects the stock `v1_original.upt` beside the script (the
+official TempoTec image is used only as the OTA frame; see
+`sonix_firmware_packer.sh` for details). The overlay includes the Hontoh
+`system-info.json` (OS version `Hontoh 1.0`, OTA repository
+`kosuke14/hontoh-v1`).
+
 ## Install or restore firmware
 
 Only attempt this on a TempoTec Variations V1. Read the warning above before proceeding.
@@ -627,7 +710,7 @@ With a `streaming-keys.key` present (`sonix-player/tools/seal_streamkeys.py`), c
 
 ### Your own server with a self-signed certificate
 
-A home server with a self-signed certificate — the usual setup for Subsonic/Gonic, and something no CA bundle can ever validate — is refused by default. **Accept self-signed certificates** under **Streaming → Subsonic → Server settings** lets it through, without `adb` and without a restart. The same thing can be set in `/usr/data/device_config.ini`:
+A home server with a self-signed certificate — the usual setup for Subsonic/Gonic, and something no CA bundle can ever validate — is refused by default. **Accept self-signed certificates** under **Streaming → Subsonic → Server settings** lets it through, without `adb` and without a restart. The same thing can be set in `/usr/data/hontoh/device_config.ini`:
 
 ```ini
 [network]
@@ -687,8 +770,14 @@ Notes and limits: an **Apple Music subscription** is required for full tracks (c
 
 ## Project files and documentation
 
-- `sonix-player/` — player sources, LVGL configuration, launcher and build system.
+- `sonix-player/` — player sources on the Hontoh kernel, LVGL configuration, launcher and build system.
+- `kernel/` — µITRON-based kernel core, native BSP port, pthread compatibility runtime and board descriptors.
 - `sonix-packer/` — stock-image preparation, firmware packaging and validation scripts.
+- `kernel/` — Hontoh µITRON 4.0-based kernel, board descriptors and host self-tests.
+- `docs/HONTOH_KERNEL.md` — kernel architecture, service-call profile and how player threads run on it.
+- `docs/MIGRATION.md` — first-run settings import from SonixOS and stock TempoTec firmware.
+- `docs/UI_DESIGN.md` — Material 3 / Android 17-inspired design system adapted for 240×320.
+- `docs/PORTING.md` — board descriptors and porting guide for HiBy R1 and similar players.
 - `docs/collecting-logs.md` — which logs to send with a bug report, and how to take them.
 - `docs/sd-card-health.md` — read-only microSD read-speed and failing-block diagnostic: how to run it, what the verdict means, and its limits.
 - `docs/custom-themes.md` — the custom SD-card theme palette (`Themes/custom.ini`), its keys, the ready-made Gruvbox / Rosé Pine / Dracula / Catppuccin Mocha palettes, and how edits are applied.
@@ -708,6 +797,6 @@ For bug reports, include the exact model, the firmware build/commit and relevant
 
 ## Credits
 
-This port exists because of the original **[Sonix Player](https://github.com/Jepl4r/sonix-player)** project. Almost everything in `sonix-player/` and `sonix-packer/` is that project's work, carried here and adapted; what this fork adds is the TempoTec V1 support and the documentation for it. The original is licensed under the GPL-3.0, and so is this fork.
+Hontoh builds on the Sonix Player community port and the Apple Music fork; its kernel, settings migration and UI refresh are maintained in this repository. This port exists because of the original **[Sonix Player](https://github.com/Jepl4r/sonix-player)** project. Almost everything in `sonix-player/` and `sonix-packer/` is that project's work, carried here and adapted; what this fork adds is the TempoTec V1 support and the documentation for it. The original is licensed under the GPL-3.0, and so is this fork.
 
 

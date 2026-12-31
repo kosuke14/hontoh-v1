@@ -2475,7 +2475,7 @@ static void build_list_screen(gui_config_t *cfg) {
 	list_corner_btn = lv_btn_create(list_screen);
 	lv_obj_add_style(list_corner_btn, &theme_style_card, 0);
 	lv_obj_add_style(list_corner_btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(list_corner_btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(list_corner_btn, 12, 0);
 	lv_obj_set_style_pad_all(list_corner_btn, 0, 0);
 	settingsrow_place_corner_button(list_corner_btn, cfg, 0);
 	lv_obj_add_event_cb(list_corner_btn, list_corner_action_cb, LV_EVENT_CLICKED, NULL);
@@ -2630,7 +2630,7 @@ void jellyfinpage_init(gui_config_t *cfg) {
 	lv_obj_t *search_btn = lv_btn_create(jellyfin_screen);
 	lv_obj_add_style(search_btn, &theme_style_card, 0);
 	lv_obj_add_style(search_btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(search_btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(search_btn, 12, 0);
 	lv_obj_set_style_pad_all(search_btn, 0, 0);
 	settingsrow_place_corner_button(search_btn, cfg, 0);
 	lv_obj_add_event_cb(search_btn, open_search_cb, LV_EVENT_CLICKED, NULL);

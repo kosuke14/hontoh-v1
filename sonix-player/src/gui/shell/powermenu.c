@@ -233,7 +233,7 @@ static void make_slide(lv_obj_t *parent, slide_t *s, const lv_image_dsc_t *icon,
 	// The visible pill: translucent white over the blur, like iOS.
 	s->pill = lv_obj_create(parent);
 	lv_obj_set_size(s->pill, SLIDE_WIDTH, SLIDE_HEIGHT);
-	lv_obj_set_style_radius(s->pill, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(s->pill, 12, 0);
 	lv_obj_set_style_bg_color(s->pill, lv_color_white(), 0);
 	lv_obj_set_style_bg_opa(s->pill, LV_OPA_20, 0);
 	lv_obj_set_style_border_width(s->pill, 0, 0);
@@ -339,7 +339,7 @@ void powermenu_init(gui_config_t *cfg) {
 	lv_obj_t *cancel = lv_btn_create(panel);
 	lv_obj_set_size(cancel, CANCEL_SIZE, CANCEL_SIZE);
 	lv_obj_align(cancel, LV_ALIGN_BOTTOM_MID, 0, bp_pick(-58, -84));
-	lv_obj_set_style_radius(cancel, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(cancel, 12, 0);
 	lv_obj_set_style_bg_color(cancel, lv_color_white(), 0);
 	lv_obj_set_style_bg_opa(cancel, LV_OPA_30, 0);
 	lv_obj_set_style_bg_color(cancel, lv_color_make(224, 27, 36), LV_STATE_PRESSED);

@@ -127,6 +127,43 @@ extern lv_style_t theme_style_accent_bg;
 // opacity, which reads as a quiet groove on both palettes.
 extern lv_style_t theme_style_slider_track;
 
+// Material 3 Expressive-inspired surface / component styles.  These are kept
+// in the active palette by theme_apply_palette(), so every page that adopts
+// them follows theme and accent changes automatically.
+extern lv_style_t theme_style_surface_container_high;
+extern lv_style_t theme_style_surface_container_highest;
+extern lv_style_t theme_style_primary_container;
+extern lv_style_t theme_style_on_primary_container;
+extern lv_style_t theme_style_outline_border;
+extern lv_style_t theme_style_tonal_button;
+extern lv_style_t theme_style_tonal_icon;
+extern lv_style_t theme_style_nav_active;
+extern lv_style_t theme_style_dialog_surface;
+
+// Material 3 tonal role getters, derived from the active palette's accent and
+// neutral surfaces.  Kept as functions so test palettes need no new fields.
+lv_color_t theme_surface_container_low(void);
+lv_color_t theme_surface_container_high(void);
+lv_color_t theme_surface_container_highest(void);
+lv_color_t theme_primary_container(void);
+lv_color_t theme_on_primary_container(void);
+lv_color_t theme_secondary_container(void);
+lv_color_t theme_outline(void);
+lv_color_t theme_outline_variant(void);
+lv_color_t theme_on_surface_variant(void);
+lv_color_t theme_error_color(void);
+
+// Material 3 motion paths (emphasized decelerate / standard) for smooth UI.
+int32_t theme_motion_emphasized(const lv_anim_t *a);
+int32_t theme_motion_standard(const lv_anim_t *a);
+
+// Component helpers implementing the M3 interaction model: tonal containers,
+// state layers and rounded-rectangle (not circle) shapes.
+void theme_apply_tonal_icon_button(lv_obj_t *btn);
+void theme_apply_filled_button(lv_obj_t *btn, bool primary);
+void theme_apply_outlined_card(lv_obj_t *obj, int radius);
+void theme_apply_nav_tab(lv_obj_t *btn, lv_obj_t *icon, lv_obj_t *label, bool active);
+
 // Anything that can't be expressed as a style -- an icon recoloured at runtime,
 // the blurred artwork behind the controls -- registers a callback here and gets
 // called after every switch.

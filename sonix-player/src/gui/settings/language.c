@@ -224,7 +224,7 @@ static void build_panel(gui_config_t *cfg) {
 	// 228 px of a 240 px panel leaves no inset at all, and 64 px of the 320 px
 	// one is a fifth of the page: the first-boot button follows the panel.
 	lv_obj_set_size(confirm, bp_is_tempotec_v1() ? 150 : 228, bp_is_tempotec_v1() ? 40 : 64);
-	lv_obj_set_style_radius(confirm, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(confirm, 12, 0);
 	lv_obj_set_style_bg_color(confirm, theme()->accent, 0);
 	lv_obj_set_style_shadow_width(confirm, 0, 0);
 	lv_obj_set_style_border_width(confirm, 0, 0);

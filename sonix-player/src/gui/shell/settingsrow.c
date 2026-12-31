@@ -1459,7 +1459,7 @@ static lv_obj_t *pill_make(lv_obj_t *parent, const char *label_text, int value, 
 	// holds four of them -- at twelve they take three lines of a 224 px card
 	// instead of two, and the page below them moves down with them.
 	lv_obj_set_style_pad_hor(btn, compact_rows() ? 8 : 26, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
+	lv_obj_set_style_radius(btn, 8, 0); // Material 3 chip shape
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)(intptr_t)value);

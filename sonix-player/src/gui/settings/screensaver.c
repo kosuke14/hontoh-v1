@@ -1747,7 +1747,7 @@ void screensaver_init(gui_config_t *cfg) {
 	// where the drag gesture lives.
 	chevron_btn = lv_obj_create(saver);
 	lv_obj_set_style_bg_color(chevron_btn, lv_color_black(), 0);
-	lv_obj_set_style_radius(chevron_btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(chevron_btn, 12, 0);
 	lv_obj_set_size(chevron_btn, bp_pick(48, 80), bp_pick(30, 52));
 	lv_obj_align(chevron_btn, LV_ALIGN_BOTTOM_MID, 0, -4);
 	lv_obj_set_style_bg_opa(chevron_btn, LV_OPA_TRANSP, 0);

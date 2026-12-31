@@ -5,7 +5,7 @@
 
 // Settings that survive a power cycle.
 //
-// On the device this lives at /usr/data/device_config.ini -- the UBIFS
+// On the device this lives at /usr/data/hontoh/device_config.ini -- the UBIFS
 // partition, which is the only writable place that is always there (the rootfs
 // is read-only and the card may not be inserted). The format is a plain INI so
 // it can be read and edited over ADB without any tooling:

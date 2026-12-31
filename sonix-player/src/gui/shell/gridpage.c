@@ -1239,7 +1239,7 @@ lv_obj_t *gridpage_empty_panel(lv_obj_t *screen, gui_config_t *cfg, const lv_ima
 	lv_obj_add_style(button, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_color(button, theme()->accent, 0);
 	lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(button, 12, 0);
 	lv_obj_set_style_shadow_width(button, 0, 0);
 	lv_obj_add_event_cb(button, scan_cb, LV_EVENT_CLICKED, NULL);
 

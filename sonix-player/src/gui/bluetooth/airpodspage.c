@@ -406,7 +406,7 @@ static void build_tabbar(lv_obj_t *container) {
 	for (int i = 0; i < TAB_COUNT; i++) {
 		tabs[i] = lv_btn_create(tabbar);
 		lv_obj_set_size(tabs[i], TAB_WIDTH, TAB_HEIGHT);
-		lv_obj_set_style_radius(tabs[i], LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_radius(tabs[i], 10, 0);
 		lv_obj_set_style_shadow_width(tabs[i], 0, 0);
 		lv_obj_set_style_border_width(tabs[i], 0, 0);
 		lv_obj_add_event_cb(tabs[i], tab_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)TAB_MODES[i]);

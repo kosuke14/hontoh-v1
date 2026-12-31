@@ -672,7 +672,7 @@ static lv_obj_t *pill_create(category_t cat) {
 	lv_obj_t *btn = lv_btn_create(pills);
 	lv_obj_set_height(btn, SEARCH_PILLS_H);
 	lv_obj_set_flex_grow(btn, 1);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 12, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_pad_hor(btn, 6, 0);

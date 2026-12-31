@@ -819,7 +819,7 @@ static void build_queue_page(gui_config_t *cfg) {
 	// corner for close and remove, so the sync above hides it then.
 	queue_autoplay_btn = queue_corner_button(cfg, &icon_infinity, queue_autoplay_cb, 0);
 	queue_autoplay_icon = lv_obj_get_child(queue_autoplay_btn, 0);
-	lv_obj_set_style_radius(queue_autoplay_btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(queue_autoplay_btn, 12, 0);
 	lv_obj_set_ext_click_area(queue_autoplay_btn, 6);
 	queue_autoplay_paint();
 

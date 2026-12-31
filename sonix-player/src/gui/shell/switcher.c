@@ -685,7 +685,7 @@ static bool page_has_no_chevron(lv_obj_t *screen) {
 // swipe-back and the player sheet have motion of their own and are left to it.
 // Jumps that move more than one page in a single action (the control centre's
 // long-press page links, Home, a multi-level return) keep only the fade.
-#define PAGE_TRANSITION_MS 280
+#define PAGE_TRANSITION_MS 300
 #define PAGE_TRANSITION_PROGRESS_MAX 1024
 
 static lv_obj_t *page_transition_overlay;
@@ -913,9 +913,9 @@ static void load_screen_mode(lv_obj_t *target_screen, int direction) {
 		lv_anim_set_exec_cb(&slide, page_transition_slide_exec_cb);
 		lv_anim_set_values(&slide, 0, PAGE_TRANSITION_PROGRESS_MAX);
 		lv_anim_set_duration(&slide, PAGE_TRANSITION_MS);
-		// Ease both ends of the slide so the motion starts and settles softly
-		// rather than snapping into its travel speed on the first frame.
-		lv_anim_set_path_cb(&slide, lv_anim_path_ease_in_out);
+		// Material 3 emphasized decelerate: the page arrives quickly and
+		// settles softly over the last frames instead of stopping abruptly.
+		lv_anim_set_path_cb(&slide, lv_anim_path_ease_out);
 		lv_anim_set_completed_cb(&slide, page_transition_done_cb);
 		lv_anim_start(&slide);
 

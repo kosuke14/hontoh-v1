@@ -2624,3 +2624,15 @@ browser-grid-ui: $(BUILD)/test_browser_grid
 $(BUILD)/test_browser_grid: $(BROWSER_GRID_UI_OBJ)
 	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 -include $(BROWSER_GRID_UI_OBJ:.o=.d)
+
+
+# Hontoh first-run settings migration (SonixOS + stock TempoTec firmware).
+.PHONY: migration
+migration: $(BUILD)/test_migration
+	$(BUILD)/test_migration
+
+$(BUILD)/test_migration: test_migration.c $(ROOT)/src/system/core/config.c $(ROOT)/src/system/core/migration.c \
+                         $(ROOT)/src/system/core/config.h $(ROOT)/src/system/core/migration.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(ROOT) -o $@ test_migration.c \
+		$(ROOT)/src/system/core/config.c $(ROOT)/src/system/core/migration.c $(LDFLAGS) $(LDLIBS)

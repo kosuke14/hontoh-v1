@@ -972,7 +972,7 @@ static void build_download_layer(gui_config_t *cfg) {
 
 	download_cancel_button = lv_btn_create(card);
 	lv_obj_set_size(download_cancel_button, lv_pct(100), 56);
-	lv_obj_set_style_radius(download_cancel_button, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(download_cancel_button, 12, 0);
 	lv_obj_set_style_shadow_width(download_cancel_button, 0, 0);
 	lv_obj_set_style_border_width(download_cancel_button, 0, 0);
 	lv_obj_set_style_bg_color(download_cancel_button, theme()->surface_pressed, 0);
@@ -4164,7 +4164,7 @@ static void build_search_page(gui_config_t *cfg) {
 		lv_obj_t *pill = lv_btn_create(pill_row);
 		lv_obj_set_size(pill, LV_SIZE_CONTENT, pill_h);
 		lv_obj_set_style_pad_hor(pill, compact ? 10 : 22, 0);
-		lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_radius(pill, 8, 0);
 		lv_obj_set_style_shadow_width(pill, 0, 0);
 		lv_obj_set_style_border_width(pill, 0, 0);
 		lv_obj_set_event_bubble(pill, true);
@@ -4532,7 +4532,7 @@ static void build_login_page(gui_config_t *cfg) {
 	login_retry = lv_btn_create(box);
 	lv_obj_set_size(login_retry, LV_SIZE_CONTENT, compact ? 44 : 56);
 	lv_obj_set_style_pad_hor(login_retry, compact ? 16 : 22, 0);
-	lv_obj_set_style_radius(login_retry, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(login_retry, 12, 0);
 	lv_obj_set_style_shadow_width(login_retry, 0, 0);
 	lv_obj_set_style_border_width(login_retry, 0, 0);
 	lv_obj_add_event_cb(login_retry, login_retry_cb, LV_EVENT_CLICKED, NULL);

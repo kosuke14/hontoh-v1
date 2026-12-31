@@ -665,7 +665,7 @@ static void open_color_picker_cb(lv_event_t *e) {
 
 	lv_obj_t *swatch = lv_obj_create(hdr);
 	lv_obj_set_size(swatch, compact ? 28 : 40, compact ? 28 : 40);
-	lv_obj_set_style_radius(swatch, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(swatch, 8, 0);
 	lv_obj_set_style_border_width(swatch, 1, 0);
 	lv_obj_set_style_border_color(swatch, theme()->text_secondary, 0);
 	lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, 0);
@@ -734,7 +734,7 @@ static void accent_pick_cb(lv_event_t *e) {
 static lv_obj_t *make_accent_circle(lv_obj_t *parent, int index, bool compact) {
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, compact ? 30 : 48, compact ? 30 : 48);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 12, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_bg_color(btn, theme_accent_preset(index), 0);
 	lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
@@ -767,7 +767,7 @@ static lv_obj_t *make_clock_choice(lv_obj_t *parent, const char *text, int pos, 
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, LV_SIZE_CONTENT, compact ? 36 : 64);
 	lv_obj_set_style_pad_hor(btn, compact ? 8 : 14, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
+	lv_obj_set_style_radius(btn, 12, 0); // Adwaita pill button
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, clock_pos_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pos);
@@ -1031,7 +1031,7 @@ static lv_obj_t *make_boot_choice(lv_obj_t *parent, const char *text, int choice
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, LV_SIZE_CONTENT, compact ? 40 : 64);
 	lv_obj_set_style_pad_hor(btn, compact ? 14 : 34, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
+	lv_obj_set_style_radius(btn, 12, 0); // Adwaita pill button
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, boot_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)choice);
@@ -1048,7 +1048,7 @@ static lv_obj_t *make_theme_choice(lv_obj_t *parent, const char *text, theme_kin
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, compact ? lv_pct(48) : LV_SIZE_CONTENT, compact ? 34 : 64);
 	lv_obj_set_style_pad_hor(btn, compact ? 5 : 34, 0);
-	lv_obj_set_style_radius(btn, compact ? 7 : LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, compact ? 7 : 12, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	// Two compact columns leave enough width for each full theme label and
@@ -1387,7 +1387,7 @@ void appearance_init(gui_config_t *cfg) {
 
 	custom_accent_swatch = lv_obj_create(btn_custom_accent);
 	lv_obj_set_size(custom_accent_swatch, compact ? 20 : 28, compact ? 20 : 28);
-	lv_obj_set_style_radius(custom_accent_swatch, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(custom_accent_swatch, 8, 0);
 	lv_obj_set_style_border_width(custom_accent_swatch, 1, 0);
 	lv_obj_set_style_border_color(custom_accent_swatch, theme()->text_secondary, 0);
 	lv_obj_set_style_bg_opa(custom_accent_swatch, LV_OPA_COVER, 0);

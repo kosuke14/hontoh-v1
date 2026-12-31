@@ -99,9 +99,33 @@ endif
 # libwavpack-dev); on the target they are the ones this Makefile builds below.
 # opusfile.h includes <opus_multistream.h> unprefixed, so the opus/ directory
 # has to be among the -I in both cases.
+# Hontoh µITRON kernel (../kernel): all application concurrency is compiled
+# against the µITRON runtime instead of glibc pthreads.  The kernel core and
+# board port themselves are compiled without the compat headers.
+KERNEL_DIR = $(CURDIR)/../kernel
+KERNEL_INC = -I$(KERNEL_DIR)/include -I$(KERNEL_DIR)/port
+KERNEL_BOARD_INC = -I$(KERNEL_DIR)/boards
+KERNEL_COMPAT_CFLAGS = -I$(KERNEL_DIR)/compat -I$(KERNEL_DIR)/include -I$(KERNEL_DIR)/boards -D_BITS_PTHREADTYPES_COMMON_H=1 \
+			  -include $(KERNEL_DIR)/compat/tron_prec.h \
+			  -include $(KERNEL_DIR)/compat/tron_time.h
+KERNEL_CORE_SRCS = $(KERNEL_DIR)/src/tron_kernel.c $(KERNEL_DIR)/port/tron_port_native.c
+KERNEL_COMPAT_SRC = $(KERNEL_DIR)/compat/tron_pthread.c
+BOARD ?= tempotec_v1
+ifeq ($(BOARD),hiby_r1)
+BOARD_SRC = hiby_r1.c
+BOARD_ID = 2
+else
+BOARD_SRC = tempotec_v1.c
+BOARD_ID = 1
+endif
+KERNEL_HOST_OBJS = build_host/kernel/tron_kernel.o build_host/kernel/tron_port_native.o build_host/kernel/tron_pthread.o \
+		   build_host/kernel/board.o build_host/kernel/board_desc.o
+KERNEL_TARGET_OBJS = build_target/kernel/tron_kernel.o build_target/kernel/tron_port_native.o build_target/kernel/tron_pthread.o \
+		   build_target/kernel/board.o build_target/kernel/board_desc.o
+
 HOST_CFLAGS = $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(shell pkg-config --cflags freetype2) \
 			  $(shell pkg-config --cflags opusfile wavpack) \
-			  -include src/system/core/glibc_compat.h
+			  -include src/system/core/glibc_compat.h $(KERNEL_COMPAT_CFLAGS)
 # -include glibc_compat.h must enter EVERY translation unit of the target
 # build: it carries the .symver lines that keep five maths functions on the
 # names the device's glibc 2.22 knows, and a .symver applies only to its own
@@ -130,7 +154,7 @@ HOST_CFLAGS = $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(shell pkg
 # no BOARD value that selects another panel.
 TARGET_CFLAGS = $(CFLAGS) -march=mips32r2 -mno-madd4 -mplt -I$(LVGL_DIR)/src -I$(FREETYPE_PREFIX)/include/freetype2 \
 				-I$(AUDIO_PREFIX)/include -I$(AUDIO_PREFIX)/include/opus \
-				-include src/system/core/glibc_compat.h
+				-include src/system/core/glibc_compat.h $(KERNEL_COMPAT_CFLAGS)
 
 # The C++ in this project is the Game Boy core (src/gb, Gearboy) plus the facade
 # that makes it callable from the player, which is C.
@@ -270,13 +294,13 @@ TARGET_LD = $(CROSS_CXX)
 
 # Object files
 HOST_OBJS = $(APP_SRCS:src/%.c=build_host/%.o) $(EC3_HOST_OBJS) $(APP_CXX_SRCS:src/%.cpp=build_host/%.opp) \
-			$(LVGL_SRCS:$(LVGL_DIR)/%.c=build_host/lvgl/%.o)
+			$(LVGL_SRCS:$(LVGL_DIR)/%.c=build_host/lvgl/%.o) $(KERNEL_HOST_OBJS)
 WEB_EMU_BRIDGE_SRCS = webemu/webemu.c webemu/webemu_alsa.c
 WEB_EMU_OBJS = $(APP_SRCS:src/%.c=build_web/%.o) $(EC3_WEB_OBJS) $(APP_CXX_SRCS:src/%.cpp=build_web/%.opp) \
 			   $(LVGL_SRCS:$(LVGL_DIR)/%.c=build_web/lvgl/%.o) \
 			   $(WEB_EMU_BRIDGE_SRCS:webemu/%.c=build_web/webemu/%.o)
 TARGET_OBJS = $(APP_SRCS:src/%.c=build_target/%.o) $(EC3_TARGET_OBJS) $(APP_CXX_SRCS:src/%.cpp=build_target/%.opp) \
-			  $(LVGL_SRCS:$(LVGL_DIR)/%.c=build_target/lvgl/%.o)
+			  $(LVGL_SRCS:$(LVGL_DIR)/%.c=build_target/lvgl/%.o) $(KERNEL_TARGET_OBJS)
 
 # Browser-based TempoTec V1 emulator (headless LVGL framebuffer + virtual ALSA
 # PCM stream, zero SDL2 dependency). Uses system FreeType/Opus/WavPack when
@@ -459,6 +483,28 @@ build_host/lvgl/%.o: $(LVGL_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(HOST_CFLAGS) -c $< -o $@
 
+# Hontoh kernel core and BSP port use the real BSP pthreads on host/target;
+# they must not see the compat pthread.h shadow.
+build_host/kernel/tron_kernel.o: $(KERNEL_DIR)/src/tron_kernel.c $(KERNEL_DIR)/include/tron/tron.h $(KERNEL_DIR)/port/tron_port.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(KERNEL_INC) -c $< -o $@
+
+build_host/kernel/tron_port_native.o: $(KERNEL_DIR)/port/tron_port_native.c $(KERNEL_DIR)/port/tron_port.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(KERNEL_INC) -c $< -o $@
+
+build_host/kernel/tron_pthread.o: $(KERNEL_DIR)/compat/tron_pthread.c $(KERNEL_DIR)/compat/pthread.h $(KERNEL_DIR)/compat/semaphore.h $(KERNEL_DIR)/include/tron/tron.h
+	@mkdir -p $(dir $@)
+	$(CC) $(HOST_CFLAGS) -I$(KERNEL_DIR)/include $(KERNEL_COMPAT_CFLAGS) -c $< -o $@
+
+build_host/kernel/board.o: $(KERNEL_DIR)/boards/board.c $(KERNEL_DIR)/boards/board.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(KERNEL_BOARD_INC) -DHONTOH_BOARD_ID=$(BOARD_ID) -c $< -o $@
+
+build_host/kernel/board_desc.o: $(KERNEL_DIR)/boards/$(BOARD_SRC) $(KERNEL_DIR)/boards/board.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(KERNEL_BOARD_INC) -c $< -o $@
+
 build_web/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(WEB_EMU_CFLAGS) -c $< -o $@
@@ -607,6 +653,26 @@ build_target/%.opp: src/%.cpp $(TARGET_FLAGS_STAMP)
 build_target/lvgl/%.o: $(LVGL_DIR)/%.c $(TARGET_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CROSS_CC) $(TARGET_CFLAGS) -c $< -o $@
+
+build_target/kernel/tron_kernel.o: $(KERNEL_DIR)/src/tron_kernel.c $(KERNEL_DIR)/include/tron/tron.h $(KERNEL_DIR)/port/tron_port.h $(TARGET_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CROSS_CC) $(CFLAGS) -march=mips32r2 -mno-madd4 -mplt -include src/system/core/glibc_compat.h $(KERNEL_INC) -c $< -o $@
+
+build_target/kernel/tron_port_native.o: $(KERNEL_DIR)/port/tron_port_native.c $(KERNEL_DIR)/port/tron_port.h $(TARGET_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CROSS_CC) $(CFLAGS) -march=mips32r2 -mno-madd4 -mplt -include src/system/core/glibc_compat.h $(KERNEL_INC) -c $< -o $@
+
+build_target/kernel/tron_pthread.o: $(KERNEL_DIR)/compat/tron_pthread.c $(KERNEL_DIR)/compat/pthread.h $(KERNEL_DIR)/compat/semaphore.h $(KERNEL_DIR)/include/tron/tron.h $(TARGET_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CROSS_CC) $(TARGET_CFLAGS) -I$(KERNEL_DIR)/include $(KERNEL_COMPAT_CFLAGS) -c $< -o $@
+
+build_target/kernel/board.o: $(KERNEL_DIR)/boards/board.c $(KERNEL_DIR)/boards/board.h $(TARGET_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CROSS_CC) $(CFLAGS) -march=mips32r2 -mno-madd4 -mplt -include src/system/core/glibc_compat.h $(KERNEL_BOARD_INC) -DHONTOH_BOARD_ID=$(BOARD_ID) -c $< -o $@
+
+build_target/kernel/board_desc.o: $(KERNEL_DIR)/boards/$(BOARD_SRC) $(KERNEL_DIR)/boards/board.h $(TARGET_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CROSS_CC) $(CFLAGS) -march=mips32r2 -mno-madd4 -mplt -include src/system/core/glibc_compat.h $(KERNEL_BOARD_INC) -c $< -o $@
 
 # For the Zed/clangd LSP: autofill and hover popups.
 compile_commands.json:

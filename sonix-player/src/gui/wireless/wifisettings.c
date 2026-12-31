@@ -1085,7 +1085,7 @@ void wifisettings_init(gui_config_t *cfg) {
 	lv_obj_set_size(first_setup_manual_btn, lv_pct(100), bp_is_tempotec_v1() ? 48 : 52);
 	lv_obj_add_style(first_setup_manual_btn, &theme_style_card, 0);
 	lv_obj_add_style(first_setup_manual_btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(first_setup_manual_btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(first_setup_manual_btn, 12, 0);
 	lv_obj_set_style_shadow_width(first_setup_manual_btn, 0, 0);
 	lv_obj_set_style_border_width(first_setup_manual_btn, 0, 0);
 	lv_obj_add_event_cb(first_setup_manual_btn, first_setup_manual_cb, LV_EVENT_CLICKED, NULL);

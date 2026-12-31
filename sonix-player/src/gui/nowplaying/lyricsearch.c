@@ -349,7 +349,7 @@ void lyricsearch_init(gui_config_t *cfg) {
 	lv_obj_center(apply);
 	lv_obj_add_style(apply, &theme_style_accent_bg, 0);
 	lv_obj_set_style_bg_opa(apply, LV_OPA_80, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(apply, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(apply, 12, 0);
 	lv_obj_set_style_border_width(apply, 0, 0);
 	lv_obj_set_style_shadow_width(apply, 0, 0);
 	lv_obj_add_event_cb(apply, apply_cb, LV_EVENT_CLICKED, NULL);

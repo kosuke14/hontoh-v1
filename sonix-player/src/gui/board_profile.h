@@ -1,8 +1,8 @@
-// board_profile.h -- the dimensions of the TempoTec V1's 240x320 panel.
+// board_profile.h -- display/layout dimensions for the selected Hontoh board.
 //
-// One board. This fork targets the TempoTec Variations V1 and nothing else, so
-// these helpers no longer describe a choice between two layouts: they are the
-// V1's sizes, in one place, for the pages and the host simulator alike.
+// The values come from the board descriptor in kernel/boards/ (selected with
+// BOARD= at build time).  TempoTec V1 is the default; HiBy R1 is prepared with
+// a regular 320x480 geometry so the same UI code can be ported without edits.
 
 #ifndef SRC_GUI_BOARD_PROFILE_H_
 #define SRC_GUI_BOARD_PROFILE_H_
@@ -15,6 +15,15 @@
 // than a comment would, and because the answer is now what was compiled
 // rather than what the environment says: BOARD is not consulted.
 bool bp_is_tempotec_v1(void);
+bool bp_is_hiby_r1(void);
+const char *bp_board_id(void);
+const char *bp_board_name(void);
+const char *bp_fb_path(void);
+const char *bp_touch_event(void);
+const char *bp_backlight_brightness(void);
+const char *bp_backlight_max(void);
+const char *bp_blank_path(void);
+const char *bp_power_state_path(void);
 
 int bp_screen_w(void);
 int bp_screen_h(void);

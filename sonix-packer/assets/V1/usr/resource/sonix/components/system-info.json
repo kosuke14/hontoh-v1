@@ -1,8 +1,8 @@
 {
   "device-name": "TempoTec V1",
   "dac-info": "Dual Cirrus Logic CS43131",
-  "OS_version": "stable",
-  "build_version": "",
+  "OS_version": "Hontoh 1.0",
+  "build_version": "hontoh-1.0",
   "base_build_version": "",
-  "ota-repo": "kosuke14/sonix-am-tempotec-v1"
+  "ota-repo": "kosuke14/hontoh-v1"
 }

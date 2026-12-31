@@ -84,12 +84,13 @@
 // This player's own configuration. Deleting it here rather than leaving it to
 // the script is deliberate: on a rootfs missing the two pieces above, the reset
 // still amounts to "settings are back to new", the part the user notices most.
-#define CONFIG_FILE "/usr/data/device_config.ini"
+#define CONFIG_FILE "/usr/data/hontoh/device_config.ini"
 // And the reader's, which is a second file for the reason config.h explains.
 // Listed here because a reset that leaves every book open at the page it was on
 // is not a reset -- and because a file nobody deletes is a file that outlives
 // the thing that made it.
-#define EBOOK_CONFIG_FILE "/usr/data/ebook_config.ini"
+#define EBOOK_CONFIG_FILE "/usr/data/hontoh/ebook_config.ini"
+#define HONTOH_DIR "/usr/data/hontoh"
 #define STREAMKEYS_DATA_FILE "/usr/data/streaming-keys.ini"
 
 // The two functions below serve only the real procedure, which the host build
@@ -222,6 +223,7 @@ void factoryreset_run(void) {
 			printf("factoryreset: %s deleted\n", OURS[i]);
 		}
 	}
+	rmdir(HONTOH_DIR);
 
 	if (!write_flag()) {
 		printf("factoryreset: cannot write the note for the reboot\n");
@@ -269,6 +271,7 @@ static const char *const KEEP[] = {
 	"mnt",
 	"macaddr.txt",
 	"bt_macaddr.txt",
+	"hontoh",
 	"device_config.ini",
 	"device_config.ini.tmp",
 	"device_config.ini.browser",

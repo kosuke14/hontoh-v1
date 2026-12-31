@@ -141,7 +141,7 @@ interrupted while the association is suspended.
 
 To keep Wi-Fi associated even in Bluetooth receiver mode, put
 `receiver_wifi_priority = 0` in the `[bluetooth]` section of
-`/usr/data/device_config.ini` and restart the player. If audio still drops out with
+`/usr/data/hontoh/device_config.ini` and restart the player. If audio still drops out with
 this protection, compare the `bluealsa: Missing RTP packets` and
 `audio: the external source ran dry` lines in a Bluetooth/player log from
 before and after, with the same source and placement. The policy is not a
@@ -166,7 +166,7 @@ of letting it empty the DAC buffer.
   decode/IO thread (receiver) or encode thread (transmitter) was promoted.
   Only `ba-a2dp-*` threads are raised; manager/transport threads stay normal.
 
-Settings in `[bluetooth]` (`/usr/data/device_config.ini`):
+Settings in `[bluetooth]` (`/usr/data/hontoh/device_config.ini`):
 
 ```
 receiver_jitter_ms = 150   # ring depth kept before playback; 20..400 ms
@@ -200,7 +200,7 @@ handed back (N underruns)` at the end of every receiver session, and the lines
   most every two seconds, so the number is the count to read.
 
 The two buffers are settings in the `[bluetooth]` section of
-`/usr/data/device_config.ini`, restart the player after changing them:
+`/usr/data/hontoh/device_config.ini`, restart the player after changing them:
 
 ```
 [bluetooth]

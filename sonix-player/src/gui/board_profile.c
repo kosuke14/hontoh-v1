@@ -1,33 +1,67 @@
-// Board profile for the TempoTec V1.
-//
-// This fork builds for the TempoTec Variations V1 and for nothing else. The
-// profile used to be a runtime choice -- BOARD=tempotec_v1 here, BOARD=hiby_r1
-// or BOARD=hiby_r3proii there, a 480-pixel layout behind every compact/regular
-// pair -- and it is not one any more: one board, one panel, one set of sizes.
-
+// Board profile implementation.  Every value is read from the board descriptor
+// selected at build time (kernel/boards/board.h); this file has no hard-coded
+// panel geometry any more.
 #include "src/gui/board_profile.h"
 
 #include "src/gui/fonts/fonts.h"
+#include <string.h>
+#include "../../../kernel/boards/board.h"
 
-bool bp_is_tempotec_v1(void) {
-	// The question is answered by what was compiled, not by the environment:
-	// there is no other board this binary could be running on, so no variable
-	// is read and no variable can turn the V1 layout off.
-	return true;
+static const hontoh_board_t *bp_board(void) {
+	return hontoh_board_current();
 }
 
-int bp_screen_w(void) { return 240; }
-int bp_screen_h(void) { return 320; }
-int bp_padding(void) { return 6; }
-int bp_status_bar_h(void) { return 24; }
-int bp_tile_radius(void) { return 10; }
-int bp_screen_corner_radius(void) { return 16; }
-int bp_header_button_size(void) { return 36; }
-int bp_header_button_gap(void) { return 4; }
+// Weak fallback for standalone UI tests that link board_profile.c without the
+// kernel board objects. In the player build kernel/boards/board.c provides the
+// strong definition selected by BOARD=.
+__attribute__((weak)) const hontoh_board_t *hontoh_board_current(void) {
+	static const hontoh_board_t fallback = {
+		.id = "tempotec_v1", .display_name = "TempoTec V1",
+		.soc = "Ingenic X1600", .dac = "Dual Cirrus Logic CS43131",
+		.screen_w = 240, .screen_h = 320, .padding = 6, .status_bar_h = 24,
+		.tile_radius = 12, .screen_corner_radius = 16,
+		.header_button_size = 36, .header_button_gap = 4, .ui_scale = 1,
+		.touch_supported = true, .bluetooth_supported = true,
+		.wifi_supported = true, .usb_dac_supported = true,
+		.fb_path = "/dev/fb0", .touch_event = "/dev/input/event1",
+		.touch_name_hint = "cst8xx",
+		.backlight_brightness = "/sys/class/backlight/backlight_pwm0/brightness",
+		.backlight_max = "/sys/class/backlight/backlight_pwm0/max_brightness",
+		.blank_path = "/sys/class/graphics/fb0/blank",
+		.power_state_path = "/sys/power/state",
+		.alsa_card = "hw:0,0", .sd_mount = "/mnt/sd_0",
+	};
+	return &fallback;
+}
+
+bool bp_is_tempotec_v1(void) {
+	return strcmp(bp_board()->id, "tempotec_v1") == 0;
+}
+
+bool bp_is_hiby_r1(void) {
+	return strcmp(bp_board()->id, "hiby_r1") == 0;
+}
+
+const char *bp_board_id(void) { return bp_board()->id; }
+const char *bp_board_name(void) { return bp_board()->display_name; }
+const char *bp_fb_path(void) { return bp_board()->fb_path; }
+const char *bp_touch_event(void) { return bp_board()->touch_event; }
+const char *bp_backlight_brightness(void) { return bp_board()->backlight_brightness; }
+const char *bp_backlight_max(void) { return bp_board()->backlight_max; }
+const char *bp_blank_path(void) { return bp_board()->blank_path; }
+const char *bp_power_state_path(void) { return bp_board()->power_state_path; }
+
+int bp_screen_w(void) { return bp_board()->screen_w; }
+int bp_screen_h(void) { return bp_board()->screen_h; }
+int bp_padding(void) { return bp_board()->padding; }
+int bp_status_bar_h(void) { return bp_board()->status_bar_h; }
+int bp_tile_radius(void) { return bp_board()->tile_radius; }
+int bp_screen_corner_radius(void) { return bp_board()->screen_corner_radius; }
+int bp_header_button_size(void) { return bp_board()->header_button_size; }
+int bp_header_button_gap(void) { return bp_board()->header_button_gap; }
 
 int bp_pick(int compact, int regular) {
-	(void)regular; // the 480-pixel sizes the pairs were written against
-	return compact;
+	return bp_board()->ui_scale > 1 ? regular : compact;
 }
 
 const lv_font_t *bp_title_font(void) { return &font_ui_16; }

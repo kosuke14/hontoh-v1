@@ -380,7 +380,7 @@ static void build_button(lv_obj_t *parent, int x, int y, const char *label, uint
 	lv_obj_set_pos(o, x, y);
 	lv_obj_set_style_bg_color(o, lv_color_make(150, 32, 74), 0); // the Game Boy button magenta
 	lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(o, 12, 0);
 
 	// Bold labels stay legible on both the compact and regular circles; these
 	// are the only two letters looked at while playing.

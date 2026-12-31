@@ -87,3 +87,6 @@ tools/v1-emulator/public/remote-usb.bundle.js
 sonix-player/openjoc/*.a
 .openjoc-src/
 .openjoc-build/
+
+# Kernel host self-test build outputs
+kernel/build/

@@ -2508,7 +2508,7 @@ static void dl_build(gui_config_t *cfg) {
 
 	lv_obj_t *cancel = lv_btn_create(card);
 	lv_obj_set_size(cancel, lv_pct(100), 56);
-	lv_obj_set_style_radius(cancel, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(cancel, 12, 0);
 	lv_obj_set_style_shadow_width(cancel, 0, 0);
 	lv_obj_set_style_border_width(cancel, 0, 0);
 	lv_obj_set_style_bg_color(cancel, theme()->surface_pressed, 0);
@@ -2646,7 +2646,7 @@ static lv_obj_t *make_pill(lv_obj_t *parent, const char *text, job_kind_t kind, 
 	// compact choice pills used by settingsrow: the labels still keep a clear
 	// touch target, while both sections fit at every V1 text-size setting.
 	lv_obj_set_style_pad_hor(btn, compact ? 8 : 20, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita-style pill
+	lv_obj_set_style_radius(btn, 12, 0); // Adwaita-style pill
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, pill_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)kind);
@@ -2666,7 +2666,7 @@ static void paint_pill(lv_obj_t *btn, bool on) {
 	// Shared pill treatment: dark glass idle / accent active under Liquid
 	// Glass, solid elsewhere -- never a white blob.
 	settingsrow_pill_active(btn, on);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 12, 0);
 }
 
 // The order button wears the order the list is in: the same two glyphs the
@@ -3770,7 +3770,7 @@ static lv_obj_t *make_skip_choice(lv_obj_t *parent, const char *text, int second
 	// scrollbar: the pills are sized to the panel there.
 	lv_obj_set_size(btn, LV_SIZE_CONTENT, bp_pick(44, 64));
 	lv_obj_set_style_pad_hor(btn, bp_pick(14, 22), 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 12, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)(intptr_t)seconds);

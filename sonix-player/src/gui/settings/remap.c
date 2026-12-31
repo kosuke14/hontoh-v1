@@ -439,7 +439,7 @@ static void build_double_dialog(gui_config_t *cfg, const hit_t *hits, int hit_co
 	lv_obj_t *done = lv_btn_create(card);
 	double_done = done;
 	lv_obj_set_size(done, lv_pct(100), 50);
-	lv_obj_set_style_radius(done, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(done, 12, 0);
 	lv_obj_set_style_shadow_width(done, 0, 0);
 	lv_obj_set_style_border_width(done, 0, 0);
 	lv_obj_set_style_bg_color(done, theme()->surface_pressed, 0);

@@ -1495,7 +1495,7 @@ static lv_obj_t *make_pill(lv_obj_t *parent, const char *text, int value, lv_eve
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, LV_SIZE_CONTENT, bp_pick(36, 56));
 	lv_obj_set_style_pad_hor(btn, bp_pick(12, 18), 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
+	lv_obj_set_style_radius(btn, 12, 0); // Adwaita pill button
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)(intptr_t)value);
@@ -1692,7 +1692,7 @@ static lv_obj_t *make_skip_choice(lv_obj_t *parent, const char *text, int second
 	// Three across the card instead of two, so tighter than the Appearance
 	// page's pair: enough that -60 does not fall off the right edge.
 	lv_obj_set_style_pad_hor(btn, bp_pick(10, 22), 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
+	lv_obj_set_style_radius(btn, 12, 0); // Adwaita pill button
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)(intptr_t)seconds);
@@ -1858,7 +1858,7 @@ static lv_obj_t *scan_make_button(const char *text, lv_color_t colour, lv_event_
 	lv_obj_add_style(button, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_color(button, colour, 0);
 	lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(button, 12, 0);
 	lv_obj_set_style_shadow_width(button, 0, 0);
 	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
 

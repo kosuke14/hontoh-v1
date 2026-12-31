@@ -1,0 +1,31 @@
+/* TempoTec Variations V1 board profile. */
+#include "board.h"
+
+const hontoh_board_t hontoh_board_v1 = {
+	.id = "tempotec_v1",
+	.display_name = "TempoTec V1",
+	.soc = "Ingenic X1600",
+	.dac = "Dual Cirrus Logic CS43131",
+	.screen_w = 240,
+	.screen_h = 320,
+	.padding = 6,
+	.status_bar_h = 24,
+	.tile_radius = 12,
+	.screen_corner_radius = 16,
+	.header_button_size = 36,
+	.header_button_gap = 4,
+	.ui_scale = 1,
+	.touch_supported = true,
+	.bluetooth_supported = true,
+	.wifi_supported = true,
+	.usb_dac_supported = true,
+	.fb_path = "/dev/fb0",
+	.touch_event = "/dev/input/event1",
+	.touch_name_hint = "cst8xx",
+	.backlight_brightness = "/sys/class/backlight/backlight_pwm0/brightness",
+	.backlight_max = "/sys/class/backlight/backlight_pwm0/max_brightness",
+	.blank_path = "/sys/class/graphics/fb0/blank",
+	.power_state_path = "/sys/power/state",
+	.alsa_card = "hw:0,0",
+	.sd_mount = "/mnt/sd_0",
+};

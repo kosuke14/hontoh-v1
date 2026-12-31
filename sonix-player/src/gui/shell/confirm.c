@@ -243,7 +243,7 @@ void confirm_init(gui_config_t *cfg) {
 	lv_obj_set_style_transform_pivot_x(card, lv_pct(50), 0);
 	lv_obj_set_style_transform_pivot_y(card, lv_pct(50), 0);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, bp_pick(14, 18), 0);
+	lv_obj_set_style_radius(card, bp_pick(20, 24), 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, bp_pick(12, 22), 0);

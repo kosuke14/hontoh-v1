@@ -18,10 +18,10 @@
 // opacity, like Material Design 3. Releasing the finger starts a shorter
 // ease-out fade (finishing the expansion if the tap was short).
 
-#define RIPPLE_PRESS_MS 480
+#define RIPPLE_PRESS_MS 420
 #define RIPPLE_RELEASE_MS 240
 #define RIPPLE_PROGRESS_MAX 1024
-#define RIPPLE_PEAK_OPA 64
+#define RIPPLE_PEAK_OPA 48
 // A pressed control is nested in at most a handful of scroll containers. The
 // fixed array avoids allocating anything per ripple.
 #define RIPPLE_MAX_SCROLL_WATCH 12

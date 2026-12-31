@@ -2345,7 +2345,7 @@ static void stepper_button(lv_obj_t *parent, const char *glyph, int which, bool 
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, 56, 56);
 	lv_obj_add_style(btn, &theme_style_accent_bg, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 12, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_pad_all(btn, 0, 0);
@@ -2779,7 +2779,7 @@ static void build_menu(gui_config_t *cfg) {
 	lv_obj_set_size(back, 56, 56);
 	lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, 0);
 	lv_obj_add_style(back, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(back, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(back, 12, 0);
 	lv_obj_set_style_border_width(back, 0, 0);
 	lv_obj_set_style_shadow_width(back, 0, 0);
 	lv_obj_add_event_cb(back, section_back_cb, LV_EVENT_CLICKED, NULL);

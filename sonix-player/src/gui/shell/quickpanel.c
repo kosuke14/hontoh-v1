@@ -2587,7 +2587,7 @@ static lv_obj_t *make_circle_button(lv_obj_t *parent, const lv_image_dsc_t *glyp
 	lv_obj_add_event_cb(btn, circle_guard_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(btn, circle_guard_cb, LV_EVENT_LONG_PRESSED, NULL);
 	lv_obj_set_size(btn, circle_button_size, circle_button_size);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 12, 0);
 	// The neutral circle that follows the theme; its border too is the shared
 	// style's -- none, except OLED's ring around an idle circle.
 	lv_obj_add_style(btn, &theme_style_switch, 0);
@@ -3920,7 +3920,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(controls_card, edit_enter_cb, LV_EVENT_LONG_PRESSED, NULL);
 	edit_done = lv_btn_create(controls_card);
 	lv_obj_set_size(edit_done, lv_pct(60), level_row_h);
-	lv_obj_set_style_radius(edit_done, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(edit_done, 12, 0);
 	lv_obj_set_style_shadow_width(edit_done, 0, 0);
 	lv_obj_set_event_bubble(edit_done, true);
 	lv_obj_add_event_cb(edit_done, edit_done_cb, LV_EVENT_CLICKED, NULL);

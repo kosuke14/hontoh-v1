@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "src/gui/shell/md3.h"
 
 // For lv_image_t's src/w/h/scale fields: the widget struct is private to LVGL,
 // and src/ includes private headers like this one elsewhere (see iconset.c).
@@ -32,6 +33,20 @@ lv_style_t theme_style_switch_track_checked; // switch track, on state (OLED's r
 lv_style_t theme_style_switch_disabled;      // switch, disabled (OLED only)
 lv_style_t theme_style_accent_bg;	   // anything that must follow the accent
 lv_style_t theme_style_slider_track;   // a slider's unfilled part
+lv_style_t theme_style_surface_container_high;
+lv_style_t theme_style_surface_container_highest;
+lv_style_t theme_style_primary_container;
+lv_style_t theme_style_on_primary_container;
+lv_style_t theme_style_outline_border;
+lv_style_t theme_style_tonal_button;
+lv_style_t theme_style_tonal_icon;
+lv_style_t theme_style_nav_active;
+lv_style_t theme_style_dialog_surface;
+
+static lv_color_t g_md3_surface_low, g_md3_surface_high, g_md3_surface_highest;
+static lv_color_t g_md3_primary_container, g_md3_on_primary_container;
+static lv_color_t g_md3_secondary_container, g_md3_outline, g_md3_outline_variant;
+static lv_color_t g_md3_on_surface_variant, g_md3_error;
 
 // The scrollbar, every page: Liquid Glass draws it fully transparent so no
 // pale strip runs down the edge of the clear pages. The style is shared and
@@ -76,13 +91,14 @@ static void theme_install_scrollbar(void) {
 // #303030 (white at 8%% over the window), accent blue #3584e4. Secondary text
 // is white at 55%%, flattened against the card colour.
 static theme_palette_t palette_dark = {
-	.screen_bg = LV_COLOR_MAKE(36, 36, 36),
-	.surface = LV_COLOR_MAKE(48, 48, 48),
-	.surface_pressed = LV_COLOR_MAKE(64, 64, 64),
-	.panel = LV_COLOR_MAKE(30, 30, 30),
-	.cover_bg = LV_COLOR_MAKE(30, 30, 30),
-	.text_primary = LV_COLOR_MAKE(255, 255, 255),
-	.text_secondary = LV_COLOR_MAKE(160, 160, 160),
+	// Material 3 baseline dark tonal neutrals (adapted to the V1 accent).
+	.screen_bg = LV_COLOR_MAKE(16, 18, 24),       // #101218
+	.surface = LV_COLOR_MAKE(27, 29, 38),         // surface container
+	.surface_pressed = LV_COLOR_MAKE(41, 44, 58), // state-layer pressed
+	.panel = LV_COLOR_MAKE(22, 24, 32),
+	.cover_bg = LV_COLOR_MAKE(12, 13, 18),
+	.text_primary = LV_COLOR_MAKE(230, 232, 240),
+	.text_secondary = LV_COLOR_MAKE(168, 174, 194),
 	.accent = LV_COLOR_MAKE(53, 132, 228),
 	.dark = true,
 };
@@ -90,16 +106,15 @@ static theme_palette_t palette_dark = {
 // Adwaita light: window #fafafa, cards white, pressed = black at 8%%, text
 // black at 80%%. The accent is the same #3584e4 in both variants.
 static theme_palette_t palette_light = {
-	// The window is pushed further from white than stock Adwaita's #fafafa:
-	// on this panel white cards on a #fafafa window are indistinguishable, so
-	// the window is a light grey and the pressed state a step deeper.
-	.screen_bg = LV_COLOR_MAKE(236, 237, 240),
+	// Material 3 baseline light tonal neutrals with enough contrast on the
+	// 240x320 panel for white cards to separate from the page.
+	.screen_bg = LV_COLOR_MAKE(247, 248, 252),    // #f7f8fc
 	.surface = LV_COLOR_MAKE(255, 255, 255),
-	.surface_pressed = LV_COLOR_MAKE(221, 223, 228),
-	.panel = LV_COLOR_MAKE(255, 255, 255),
-	.cover_bg = LV_COLOR_MAKE(224, 226, 230),
-	.text_primary = LV_COLOR_MAKE(50, 50, 50),
-	.text_secondary = LV_COLOR_MAKE(115, 115, 115),
+	.surface_pressed = LV_COLOR_MAKE(230, 233, 242),
+	.panel = LV_COLOR_MAKE(238, 240, 247),
+	.cover_bg = LV_COLOR_MAKE(224, 227, 236),
+	.text_primary = LV_COLOR_MAKE(27, 27, 31),
+	.text_secondary = LV_COLOR_MAKE(94, 96, 104),
 	.accent = LV_COLOR_MAKE(53, 132, 228),
 	.dark = false,
 };
@@ -513,10 +528,39 @@ static void rebuild_active(void) {
 }
 
 // Pushes the active palette into the shared styles.
+static lv_color_t md3_mix(lv_color_t a, lv_color_t b, int pct_b) {
+	if (pct_b < 0) pct_b = 0;
+	if (pct_b > 100) pct_b = 100;
+	int ia = 100 - pct_b;
+	return lv_color_make((uint8_t)((a.red * ia + b.red * pct_b + 50) / 100),
+						 (uint8_t)((a.green * ia + b.green * pct_b + 50) / 100),
+						 (uint8_t)((a.blue * ia + b.blue * pct_b + 100) / 100));
+}
+
+static void apply_md3_roles(void) {
+	bool dark = active->dark;
+	lv_color_t accent = active->accent;
+	lv_color_t surface = active->surface;
+	lv_color_t ink = active->text_primary;
+	// Surface containers step from page (low) through card (base) to raised
+	// tonal panels (high/highest), with a faint accent bias for Material You.
+	g_md3_surface_low = md3_mix(active->screen_bg, surface, 60);
+	g_md3_surface_high = md3_mix(surface, ink, dark ? 7 : 5);
+	g_md3_surface_highest = md3_mix(surface, ink, dark ? 13 : 10);
+	g_md3_primary_container = dark ? md3_mix(surface, accent, 38) : md3_mix(surface, accent, 18);
+	g_md3_on_primary_container = dark ? md3_mix(lv_color_white(), accent, 18) : md3_mix(lv_color_black(), accent, 45);
+	g_md3_secondary_container = dark ? md3_mix(surface, accent, 22) : md3_mix(surface, accent, 12);
+	g_md3_outline = md3_mix(surface, active->text_secondary, 62);
+	g_md3_outline_variant = md3_mix(surface, active->text_secondary, 28);
+	g_md3_on_surface_variant = active->text_secondary;
+	g_md3_error = dark ? lv_color_make(242, 184, 181) : lv_color_make(179, 38, 30);
+}
+
 static void apply_palette(void) {
 	bool glass = selected_kind == THEME_KIND_LIQUID_GLASS;
 	// Hide borders takes every specular rim to zero width; the frost stays.
 	const int rim_w = glass_hide_borders ? 0 : 1;
+	apply_md3_roles();
 
 	lv_style_set_bg_color(&theme_style_screen, active->screen_bg);
 	// Liquid Glass clears the page so the blurred artwork on the bottom layer
@@ -536,7 +580,7 @@ static void apply_palette(void) {
 	lv_style_set_bg_color(&theme_style_panel, active->panel);
 	lv_style_set_bg_opa(&theme_style_panel, glass ? THEME_GLASS_PANEL_OPA : LV_OPA_COVER);
 
-	lv_style_set_bg_color(&theme_style_card, active->surface);
+	lv_style_set_bg_color(&theme_style_card, glass ? active->surface : g_md3_surface_high);
 	lv_style_set_text_color(&theme_style_card, active->text_primary);
 	lv_style_set_bg_opa(&theme_style_card, glass ? THEME_GLASS_CARD_OPA : LV_OPA_COVER);
 
@@ -572,13 +616,14 @@ static void apply_palette(void) {
 		lv_style_remove_prop(&theme_style_card, LV_STYLE_OUTLINE_PAD);
 		lv_style_remove_prop(&theme_style_card, LV_STYLE_OUTLINE_COLOR);
 		lv_style_remove_prop(&theme_style_card, LV_STYLE_OUTLINE_OPA);
-		lv_style_remove_prop(&theme_style_card, LV_STYLE_RADIUS);
+		lv_style_set_radius(&theme_style_card, 12);
 		lv_style_remove_prop(&theme_style_card, LV_STYLE_BG_GRAD_COLOR);
 		lv_style_remove_prop(&theme_style_card, LV_STYLE_BG_GRAD_DIR);
 	}
 
 	bool oled = selected_kind == THEME_KIND_OLED;
-	lv_color_t pressed = oled ? lv_color_make(OLED_PRESSED_LEVEL, OLED_PRESSED_LEVEL, OLED_PRESSED_LEVEL) : active->surface_pressed;
+	lv_color_t pressed = oled ? lv_color_make(OLED_PRESSED_LEVEL, OLED_PRESSED_LEVEL, OLED_PRESSED_LEVEL)
+		: (glass ? active->surface_pressed : md3_mix(active->surface, active->accent, active->dark ? 14 : 10));
 	lv_style_set_bg_color(&theme_style_card_pressed, pressed);
 	lv_style_set_bg_opa(&theme_style_card_pressed, glass ? THEME_GLASS_CARD_PRESSED_OPA : LV_OPA_COVER);
 	if (glass) {
@@ -592,7 +637,7 @@ static void apply_palette(void) {
 		lv_style_remove_prop(&theme_style_card_pressed, LV_STYLE_OUTLINE_PAD);
 		lv_style_remove_prop(&theme_style_card_pressed, LV_STYLE_OUTLINE_COLOR);
 		lv_style_remove_prop(&theme_style_card_pressed, LV_STYLE_OUTLINE_OPA);
-		lv_style_remove_prop(&theme_style_card_pressed, LV_STYLE_RADIUS);
+		lv_style_set_radius(&theme_style_card_pressed, 12);
 	}
 
 	lv_style_set_text_color(&theme_style_text, active->text_primary);
@@ -600,7 +645,7 @@ static void apply_palette(void) {
 
 	lv_style_set_image_recolor(&theme_style_icon, active->text_primary);
 
-	lv_style_set_bg_color(&theme_style_switch, active->surface_pressed);
+	lv_style_set_bg_color(&theme_style_switch, glass ? active->surface_pressed : g_md3_surface_highest);
 	// An off switch (and the quick panel's idle circles, which wear this style)
 	// is a thin frost in Liquid Glass, a solid fill everywhere else.
 	lv_style_set_bg_opa(&theme_style_switch, glass ? THEME_GLASS_CARD_OPA : LV_OPA_COVER);
@@ -673,6 +718,24 @@ static void apply_palette(void) {
 	// The filled controls keep a little of the glass behind them showing through.
 	lv_style_set_bg_opa(&theme_style_accent_bg, glass ? THEME_GLASS_ACCENT_OPA : LV_OPA_COVER);
 	lv_style_set_bg_color(&theme_style_slider_track, active->text_secondary);
+
+	// Material 3 Expressive shared surfaces and component tokens.
+	lv_style_set_bg_color(&theme_style_surface_container_high, g_md3_surface_high);
+	lv_style_set_bg_color(&theme_style_surface_container_highest, g_md3_surface_highest);
+	lv_style_set_bg_color(&theme_style_primary_container, g_md3_primary_container);
+	lv_style_set_text_color(&theme_style_primary_container, g_md3_on_primary_container);
+	lv_style_set_bg_color(&theme_style_on_primary_container, g_md3_on_primary_container);
+	lv_style_set_text_color(&theme_style_on_primary_container, g_md3_on_primary_container);
+	lv_style_set_bg_color(&theme_style_outline_border, active->surface);
+	lv_style_set_border_color(&theme_style_outline_border, g_md3_outline_variant);
+	lv_style_set_bg_color(&theme_style_tonal_button, g_md3_secondary_container);
+	lv_style_set_text_color(&theme_style_tonal_button, active->text_primary);
+	lv_style_set_bg_color(&theme_style_tonal_icon, g_md3_primary_container);
+	lv_style_set_image_recolor(&theme_style_tonal_icon, g_md3_on_primary_container);
+	lv_style_set_image_recolor_opa(&theme_style_tonal_icon, LV_OPA_COVER);
+	lv_style_set_bg_color(&theme_style_nav_active, g_md3_primary_container);
+	lv_style_set_bg_color(&theme_style_dialog_surface, g_md3_surface_high);
+	lv_style_set_text_color(&theme_style_dialog_surface, active->text_primary);
 }
 
 // Which picture the next power-on shows (Appearance > Boot screen): the
@@ -880,6 +943,37 @@ void theme_init(void) {
 	lv_style_init(&theme_style_slider_track);
 	lv_style_set_bg_opa(&theme_style_slider_track, LV_OPA_40);
 	lv_style_set_radius(&theme_style_slider_track, LV_RADIUS_CIRCLE);
+
+	lv_style_init(&theme_style_surface_container_high);
+	lv_style_set_bg_opa(&theme_style_surface_container_high, LV_OPA_COVER);
+	lv_style_set_radius(&theme_style_surface_container_high, 12);
+	lv_style_init(&theme_style_surface_container_highest);
+	lv_style_set_bg_opa(&theme_style_surface_container_highest, LV_OPA_COVER);
+	lv_style_set_radius(&theme_style_surface_container_highest, 12);
+	lv_style_init(&theme_style_primary_container);
+	lv_style_set_bg_opa(&theme_style_primary_container, LV_OPA_COVER);
+	lv_style_set_radius(&theme_style_primary_container, 12);
+	lv_style_init(&theme_style_on_primary_container);
+	lv_style_init(&theme_style_outline_border);
+	lv_style_set_bg_opa(&theme_style_outline_border, LV_OPA_COVER);
+	lv_style_set_border_width(&theme_style_outline_border, 1);
+	lv_style_set_radius(&theme_style_outline_border, 12);
+	lv_style_init(&theme_style_tonal_button);
+	lv_style_set_bg_opa(&theme_style_tonal_button, LV_OPA_COVER);
+	lv_style_set_radius(&theme_style_tonal_button, 10);
+	lv_style_set_border_width(&theme_style_tonal_button, 0);
+	lv_style_set_shadow_width(&theme_style_tonal_button, 0);
+	lv_style_init(&theme_style_tonal_icon);
+	lv_style_set_bg_opa(&theme_style_tonal_icon, LV_OPA_COVER);
+	lv_style_set_radius(&theme_style_tonal_icon, 12);
+	lv_style_set_border_width(&theme_style_tonal_icon, 0);
+	lv_style_set_shadow_width(&theme_style_tonal_icon, 0);
+	lv_style_init(&theme_style_nav_active);
+	lv_style_set_bg_opa(&theme_style_nav_active, LV_OPA_COVER);
+	lv_style_set_radius(&theme_style_nav_active, 12);
+	lv_style_init(&theme_style_dialog_surface);
+	lv_style_set_bg_opa(&theme_style_dialog_surface, LV_OPA_COVER);
+	lv_style_set_radius(&theme_style_dialog_surface, 20);
 
 	lv_style_init(&theme_style_scrollbar);
 
@@ -1276,6 +1370,92 @@ void theme_icon_fit_scale(lv_obj_t *icon, const lv_image_dsc_t *source, int draw
 lv_color_t theme_ink_on(lv_color_t fill) { return theme_color_is_light(fill) ? lv_color_black() : lv_color_white(); }
 
 lv_color_t theme_on_accent(void) { return theme_ink_on(active->accent); }
+
+lv_color_t theme_surface_container_low(void) { return g_md3_surface_low; }
+lv_color_t theme_surface_container_high(void) { return g_md3_surface_high; }
+lv_color_t theme_surface_container_highest(void) { return g_md3_surface_highest; }
+lv_color_t theme_primary_container(void) { return g_md3_primary_container; }
+lv_color_t theme_on_primary_container(void) { return g_md3_on_primary_container; }
+lv_color_t theme_secondary_container(void) { return g_md3_secondary_container; }
+lv_color_t theme_outline(void) { return g_md3_outline; }
+lv_color_t theme_outline_variant(void) { return g_md3_outline_variant; }
+lv_color_t theme_on_surface_variant(void) { return g_md3_on_surface_variant; }
+lv_color_t theme_error_color(void) { return g_md3_error; }
+
+// Material 3 emphasized decelerate: fast start, long soft settle.  Fixed-point
+// 0..1024 like LVGL's built-in paths, so it costs no float on the V1 CPU.
+int32_t theme_motion_emphasized(const lv_anim_t *a) {
+	if (!a || a->duration <= 0) return 1024;
+	int32_t t = lv_map(a->act_time, 0, a->duration, 0, 1024);
+	if (t <= 0) return 0;
+	if (t >= 1024) return 1024;
+	// Approximate Material's emphasized decelerate with easeOutQuart blended
+	// slightly toward easeOutCubic for a smoother tail on a 60 Hz panel.
+	uint64_t inv = (uint64_t)(1024 - t);
+	uint64_t quart = (uint64_t)1 << 40;
+	uint64_t q2 = inv * inv;
+	quart = (quart - q2 * q2) >> 30;
+	uint64_t c2 = inv * inv * inv;
+	uint64_t cubic = ((uint64_t)1 << 30) - c2;
+	cubic >>= 20;
+	return (int32_t)((quart * 3 + cubic) / 4);
+}
+
+int32_t theme_motion_standard(const lv_anim_t *a) {
+	if (!a || a->duration <= 0) return 1024;
+	int32_t t = lv_map(a->act_time, 0, a->duration, 0, 1024);
+	if (t <= 0) return 0;
+	if (t >= 1024) return 1024;
+	// Standard ease in-out cubic (symmetric).
+	uint64_t x = (uint64_t)t;
+	if (x < 512) {
+		uint64_t v = 4 * x * x * x;
+		return (int32_t)(v >> 20);
+	}
+	uint64_t inv = 1024 - x;
+	uint64_t v = 4 * inv * inv * inv;
+	return (int32_t)(1024 - (v >> 20));
+}
+
+void theme_apply_tonal_icon_button(lv_obj_t *btn) {
+	if (!btn) return;
+	lv_obj_add_style(btn, &theme_style_tonal_icon, 0);
+	lv_obj_set_style_radius(btn, 12, 0);
+	lv_obj_set_style_shadow_width(btn, 0, 0);
+}
+void theme_apply_filled_button(lv_obj_t *btn, bool primary) {
+	if (!btn) return;
+	if (primary) {
+		lv_obj_add_style(btn, &theme_style_accent_bg, 0);
+	} else {
+		lv_obj_add_style(btn, &theme_style_tonal_button, 0);
+	}
+	lv_obj_set_style_radius(btn, 12, 0);
+	lv_obj_set_style_border_width(btn, 0, 0);
+	lv_obj_set_style_shadow_width(btn, 0, 0);
+}
+void theme_apply_outlined_card(lv_obj_t *obj, int radius) {
+	if (!obj) return;
+	lv_obj_add_style(obj, &theme_style_outline_border, 0);
+	lv_obj_set_style_radius(obj, radius > 0 ? radius : 12, 0);
+}
+void theme_apply_nav_tab(lv_obj_t *btn, lv_obj_t *icon, lv_obj_t *label, bool is_active) {
+	if (!btn) return;
+	lv_obj_set_style_bg_opa(btn, is_active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+	if (is_active) {
+		lv_obj_set_style_bg_color(btn, g_md3_primary_container, 0);
+	} else {
+		lv_obj_remove_local_style_prop(btn, LV_STYLE_BG_COLOR, 0);
+	}
+	lv_obj_set_style_radius(btn, 12, 0);
+	if (icon) {
+		lv_obj_set_style_image_recolor(icon, is_active ? g_md3_on_primary_container : active->text_secondary, 0);
+		lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+	}
+	if (label) {
+		lv_obj_set_style_text_color(label, is_active ? g_md3_on_primary_container : active->text_secondary, 0);
+	}
+}
 
 theme_kind_t theme_get_kind(void) { return selected_kind; }
 

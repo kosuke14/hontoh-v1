@@ -2023,7 +2023,7 @@ static void build_search_page(gui_config_t *cfg) {
 	for (int i = 0; i < SEARCH_KIND_COUNT; i++) {
 		lv_obj_t *btn = lv_btn_create(search_screen);
 		lv_obj_set_size(btn, kind_btn, kind_btn);
-		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_radius(btn, 12, 0);
 		lv_obj_set_style_shadow_width(btn, 0, 0);
 		lv_obj_set_style_border_width(btn, 0, 0);
 		lv_obj_set_style_pad_all(btn, 0, 0);
