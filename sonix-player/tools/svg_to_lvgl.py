@@ -461,6 +461,11 @@ HOME_TILE_SIZE = 48
 HOME_TILE_GLYPH_SIZE = 40
 
 COLOR_ICONS = [
+    # Hontoh brand mark (Google Sans Flex: big H with RE/AL stacked in the gap).
+    ("hontoh-logo.png", "hontoh_logo", 160),
+    ("hontoh-logo.png", "hontoh_logo_small", 40),
+    ("hontoh-logo-light.png", "hontoh_logo_light", 160),
+    ("hontoh-logo-light.png", "hontoh_logo_light_small", 40),
     # The quality badges under a track's title. Here rather than above because
     # the four are one shape in four colours -- teal, olive, amber, magenta --
     # and the white rendering would make them one icon repeated.

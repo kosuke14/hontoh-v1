@@ -14,15 +14,15 @@
 # Hontoh
 
 **Hontoh** — from *RTOS → Real-time OS → 本当 (hontō, "the real thing")* — is a
-community firmware for the **TempoTec Variations V1**. It brings the complete
-feature set of the SonixOS Apple Music fork onto a compact **µITRON 4.0-based
-kernel**, with first-run migration from SonixOS and stock firmware, and a
-Material 3 / Android 17-inspired interface designed for the V1's 240×320
-touchscreen.
+community firmware for the **TempoTec Variations V1**. *Pure V1, be light.*
+It brings the complete feature set of the SonixOS Apple Music fork onto a
+compact **µITRON 4.0-based kernel**, with first-run migration from SonixOS and
+stock firmware, and a Material 3 / Material You-inspired interface designed for
+the V1's 240×320 touchscreen.
 
 <p align="center">
   <a href="https://github.com/kosuke14/hontoh-v1/releases"><strong>Releases</strong></a> ·
-  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.0.1-hontoh"><strong>Download v1.upt</strong></a> ·
+  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.0.2-hontoh"><strong>Download v1.upt</strong></a> ·
   <a href="docs/HONTOH_KERNEL.md"><strong>Kernel</strong></a> ·
   <a href="docs/UI_DESIGN.md"><strong>UI design</strong></a> ·
   <a href="https://github.com/kosuke14/hontoh-v1/issues"><strong>Issues</strong></a>
@@ -39,15 +39,21 @@ touchscreen.
   tasks, priority-inheriting mutexes, semaphores, event flags, mailboxes,
   memory pools, message buffers and timer handlers. All player workers run on
   it through a pthread compatibility runtime — no ad-hoc thread code.
-- **A fresh, usable UI.** Material 3 tonal surfaces, rounded-rectangle shapes,
-  tonal navigation indicators, chips, state layers, a softer ripple and
-  emphasized page motion, adapted for 40–44 px touch targets on the small panel.
+- **A fresh, usable UI.** Material Symbols Rounded icons, Material You dynamic
+  tonal palettes, tonal surfaces, rounded-rectangle shapes, tonal navigation
+  indicators, chips, state layers, a translucent control centre, a softer ripple
+  and emphasized page motion, adapted for 40–44 px touch targets on the small
+  panel. The Hontoh logo is rendered from Google Sans Flex.
 - **Your settings survive the move.** Hontoh imports settings from current
   SonixOS and from the stock TempoTec firmware automatically on first boot.
 - **Everything from the SonixOS fork.** Local playback, Tidal, Qobuz, SoundCloud,
   Jellyfin, Subsonic, podcasts, radio, PEQ/EQ/MSEB, Tape Deck, Tag Manager,
   Vault, video, Bad Apple, games, stats, themes, icon sets, DLNA, Listen
   Together, OTA updates and more.
+- **Landscape USB DAC mode.** Opening the DAC page keeps DAC mode on, switches
+  to a landscape 320×240 display with a huge Google Sans Flex sample-rate
+  readout, and puts filled-when-on **GAIN** and **L.LATENCY** tonal buttons in
+  the lower half. Swipe back to exit.
 - **Ready for more players.** Board descriptors live in `kernel/boards/`; a
   HiBy R1 profile is prepared for future ports.
 

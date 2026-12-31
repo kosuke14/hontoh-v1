@@ -37,6 +37,7 @@ lv_obj_t *main_menu_screen;
 static lv_obj_t *menu_grid;
 static lv_obj_t *home_header;
 static lv_obj_t *home_title;
+static lv_obj_t *home_logo;
 static lv_obj_t *home_note;
 static lv_obj_t *mini_player;
 static lv_obj_t *mini_player_halo;
@@ -441,6 +442,10 @@ static void main_menu_refresh_theme(void) {
 	if (!menu_grid || !menu_cfg) {
 		return;
 	}
+	if (home_logo) {
+		lv_image_set_src(home_logo,
+			theme_is_dark() ? &icon_hontoh_logo_small : &icon_hontoh_logo_light_small);
+	}
 
 	bool compact = bp_is_tempotec_v1();
 	bool tokyo = theme_uses_compact_layout();
@@ -555,6 +560,12 @@ void main_menu_init(gui_config_t *cfg) {
 	lv_obj_set_flex_flow(home_header, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(home_header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
+	home_logo = lv_image_create(home_header);
+	lv_obj_set_size(home_logo, 28, 28);
+	lv_image_set_inner_align(home_logo, LV_IMAGE_ALIGN_CONTAIN);
+	lv_image_set_src(home_logo, theme_is_dark() ? &icon_hontoh_logo_small : &icon_hontoh_logo_light_small);
+	lv_obj_set_style_margin_right(home_logo, 4, 0);
+
 	home_title = lv_label_create(home_header);
 	lv_label_set_text(home_title, "Hontoh");
 	lv_obj_add_style(home_title, &theme_style_text, 0);
@@ -562,7 +573,7 @@ void main_menu_init(gui_config_t *cfg) {
 	lv_obj_set_flex_grow(home_title, 1);
 
 	home_note = lv_label_create(main_menu_screen);
-	lv_label_set_text(home_note, tr("main_menu_tagline"));
+	lv_label_set_text(home_note, bp_slogan());
 	lv_label_set_long_mode(home_note, LV_LABEL_LONG_DOT);
 	lv_obj_set_width(home_note, cfg->screen_width - 2 * cfg->padding);
 	lv_obj_set_height(home_note, lv_font_get_line_height(&font_ui_14));

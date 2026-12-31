@@ -9,7 +9,12 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/config.h"
+#include "src/system/core/panel.h"
 #include "src/system/audio/usbdac.h"
+#include "src/gui/settings/musicsettings.h"
+#include "src/gui/audio/dacfont.h"
+#include <string.h>
 
 lv_obj_t *dacpage_screen;
 
@@ -22,7 +27,16 @@ static lv_obj_t *charge_btn;
 static lv_obj_t *charge_glyph;
 static lv_timer_t *poll_timer;
 static unsigned last_serial = (unsigned)-1;
+static bool page_active;
+static bool land_active;
+static lv_timer_t *land_timer;
+static lv_obj_t *land_touch;
+static int land_press_x, land_press_y;
+static bool land_pressed, land_moved, land_press_gain, land_press_lat;
+static int land_pressed_btn; // 0 none, 1 gain, 2 latency
 static lv_color_t status_normal_color; // the theme's colour, captured at build time
+static void landscape_enter(void);
+static void landscape_leave(void);
 
 static void refresh_charge_glyph(void) {
 	if (!charge_glyph) {
@@ -37,12 +51,20 @@ static void refresh(void) {
 	usbdac_state_t st;
 	usbdac_get_state(&st);
 
-	// The switch follows the mode rather than the finger: a start that failed
-	// must not leave the toggle sitting proudly in the on position.
-	if (st.active || st.starting) {
+	// While the DAC page is open DAC mode is always on; the switch follows the
+	// mode rather than the finger, so a transient start/failed start is shown
+	// honestly. Leaving the page stops DAC mode.
+	if (page_active || st.active || st.starting) {
 		lv_obj_add_state(mode_switch, LV_STATE_CHECKED);
 	} else {
 		lv_obj_remove_state(mode_switch, LV_STATE_CHECKED);
+	}
+	if (page_active && display_video_supported()) {
+		if ((st.active || st.starting) && !land_active) {
+			landscape_enter();
+		} else if (!st.active && !st.starting && land_active) {
+			landscape_leave();
+		}
 	}
 
 	// Dimmed when the mode is off, but never LV_STATE_DISABLED: a disabled LVGL
@@ -123,8 +145,16 @@ static void poll_cb(lv_timer_t *timer) {
 
 // Applies whatever the switch currently says.
 static void apply_mode_from_switch(void) {
-	if (lv_obj_has_state(mode_switch, LV_STATE_CHECKED)) {
-		usbdac_start(); // a failure lands in the state, and refresh() shows it
+	// DAC mode stays on for the whole time the DAC page is open. Tapping the
+	// row while an error is shown retries the start; it never turns the option
+	// off here (leaving the page does that).
+	if (page_active) {
+		lv_obj_add_state(mode_switch, LV_STATE_CHECKED);
+		usbdac_state_t st;
+		usbdac_get_state(&st);
+		if (!st.active && !st.starting) usbdac_start();
+	} else if (lv_obj_has_state(mode_switch, LV_STATE_CHECKED)) {
+		usbdac_start();
 	} else {
 		usbdac_stop();
 	}
@@ -251,10 +281,339 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 	return button;
 }
 
+// ---------------------------------------------------------------------------
+// Landscape DAC mode
+//
+// While DAC mode is active the panel is driven directly in 320x240 landscape:
+// a huge Google Sans Flex sample-rate readout fills the upper half, and two
+// tonal rounded buttons (GAIN and L.LATENCY) sit in the lower half. Touches are
+// read through an invisible portrait LVGL overlay and mapped into landscape
+// coordinates; a back-direction edge swipe leaves DAC mode.
+// ---------------------------------------------------------------------------
+#define LAND_W 320
+#define LAND_H 240
+#define LAND_BTN_Y 158
+#define LAND_BTN_H 64
+#define LAND_GAIN_X 16
+#define LAND_GAIN_W 112
+#define LAND_LAT_X 138
+#define LAND_LAT_W 166
+#define LAND_HINT_Y 230
+
+static uint16_t land_buf[LAND_W * LAND_H];
+
+static inline uint16_t land_rgb(int r, int g, int b) {
+	return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+static inline void land_blend(uint16_t *dst, uint16_t color, uint8_t a) {
+	if (a == 0) return;
+	if (a == 255) { *dst = color; return; }
+	int dr = ((*dst >> 11) & 0x1f) << 3;
+	int dg = ((*dst >> 5) & 0x3f) << 2;
+	int db = (*dst & 0x1f) << 3;
+	int r = (((color >> 11) & 0x1f) << 3);
+	int g = (((color >> 5) & 0x3f) << 2);
+	int b = ((color & 0x1f) << 3);
+	int ia = 255 - a;
+	int rr = (r * a + dr * ia) / 255;
+	int gg = (g * a + dg * ia) / 255;
+	int bb = (b * a + db * ia) / 255;
+	*dst = land_rgb(rr, gg, bb);
+}
+static void land_fill(int x, int y, int w, int h, uint16_t color) {
+	for (int yy = y; yy < y + h; yy++) {
+		if (yy < 0 || yy >= LAND_H) continue;
+		for (int xx = x; xx < x + w; xx++) {
+			if (xx < 0 || xx >= LAND_W) continue;
+			land_buf[yy * LAND_W + xx] = color;
+		}
+	}
+}
+static bool land_in_round(int px, int py, int x, int y, int w, int h, int r) {
+	int x0 = x, y0 = y, x1 = x + w - 1, y1 = y + h - 1;
+	if (px < x0 || px > x1 || py < y0 || py > y1) return false;
+	if (r <= 0) return true;
+	int cx = px < x0 + r ? x0 + r : (px > x1 - r ? x1 - r : px);
+	int cy = py < y0 + r ? y0 + r : (py > y1 - r ? y1 - r : py);
+	int dx = px - cx, dy = py - cy;
+	return dx * dx + dy * dy <= r * r;
+}
+static void land_round_rect(int x, int y, int w, int h, int r, uint16_t fill, uint16_t border, int bw) {
+	for (int yy = y; yy < y + h; yy++) {
+		if (yy < 0 || yy >= LAND_H) continue;
+		for (int xx = x; xx < x + w; xx++) {
+			if (xx < 0 || xx >= LAND_W) continue;
+			if (!land_in_round(xx, yy, x, y, w, h, r)) continue;
+			if (bw > 0 && !land_in_round(xx, yy, x + bw, y + bw, w - 2 * bw, h - 2 * bw, r > bw ? r - bw : 0)) {
+				land_buf[yy * LAND_W + xx] = border;
+			} else {
+				land_buf[yy * LAND_W + xx] = fill;
+			}
+		}
+	}
+}
+static const dac_glyph_t *land_glyph(const dac_font_t *f, char ch) {
+	int idx = (unsigned char)ch - 32;
+	if (idx < 0 || idx >= f->count) return NULL;
+	return &f->glyphs[idx];
+}
+static int land_text_width(const dac_font_t *f, const char *text, int scale_pct) {
+	int w = 0;
+	for (const char *p = text; *p; p++) {
+		const dac_glyph_t *g = land_glyph(f, *p);
+		if (g) w += g->advance;
+	}
+	return (w * scale_pct + 50) / 100;
+}
+static void land_text_draw(const dac_font_t *f, int x, int y, const char *text, uint16_t color, int scale_pct) {
+	int cx = x;
+	for (const char *p = text; *p; p++) {
+		const dac_glyph_t *g = land_glyph(f, *p);
+		if (!g) continue;
+		if (g->w && g->h) {
+			int gw = (g->w * scale_pct + 50) / 100;
+			int gh = (g->h * scale_pct + 50) / 100;
+			if (gw < 1) gw = 1;
+			if (gh < 1) gh = 1;
+			int gx = cx + (g->xoff * scale_pct) / 100;
+			int gy = y + (g->yoff * scale_pct) / 100;
+			for (int py = 0; py < gh; py++) {
+				int sy = py * g->h / gh;
+				int dy = gy + py;
+				if (dy < 0 || dy >= LAND_H) continue;
+				for (int px = 0; px < gw; px++) {
+					int sx = px * g->w / gw;
+					int dx = gx + px;
+					if (dx < 0 || dx >= LAND_W) continue;
+					uint8_t a = f->pixels[g->off + (uint32_t)sy * g->w + sx];
+					land_blend(&land_buf[dy * LAND_W + dx], color, a);
+				}
+			}
+		}
+		cx += (g->advance * scale_pct + 50) / 100;
+	}
+}
+static void land_text_centered(const dac_font_t *f, int cy_top, const char *text, uint16_t color, int scale_pct, int x0, int x1) {
+	int w = land_text_width(f, text, scale_pct);
+	int x = x0 + (x1 - x0 - w) / 2;
+	if (x < 0) x = 0;
+	land_text_draw(f, x, cy_top, text, color, scale_pct);
+}
+static void land_format_rate(const usbdac_state_t *st, char *main_s, size_t main_n, char *sub, size_t sub_n) {
+	main_s[0] = '\0';
+	sub[0] = '\0';
+	if (st->sample_rate <= 0) return;
+	if (st->dsd) {
+		long long dsd = (long long)st->sample_rate * 16;
+		long long mult = dsd / 44100;
+		if (dsd > 0 && dsd % 44100 == 0 && (mult == 64 || mult == 128 || mult == 256)) {
+			snprintf(main_s, main_n, "DSD%lld", mult);
+			snprintf(sub, sub_n, "%.1f MHz", (double)dsd / 1000000.0);
+		} else {
+			snprintf(main_s, main_n, "DSD");
+			snprintf(sub, sub_n, "%.1f kHz", st->sample_rate / 1000.0);
+		}
+	} else if (st->sample_rate % 1000 == 0) {
+		snprintf(main_s, main_n, "%d kHz", st->sample_rate / 1000);
+	} else {
+		snprintf(main_s, main_n, "%.1f kHz", st->sample_rate / 1000.0);
+	}
+}
+static void land_render(void) {
+	// Material You dark tonal background: deep neutral with quiet blue bias.
+	for (int y = 0; y < LAND_H; y++) {
+		int t = y * 255 / (LAND_H - 1);
+		int r = 16 + (22 - 16) * t / 255;
+		int g = 18 + (26 - 18) * t / 255;
+		int b = 24 + (40 - 24) * t / 255;
+		uint16_t c = land_rgb(r, g, b);
+		for (int x = 0; x < LAND_W; x++) land_buf[y * LAND_W + x] = c;
+	}
+	// subtle upper tonal pane
+	land_round_rect(10, 8, LAND_W - 20, 124, 22, land_rgb(24, 28, 42), land_rgb(58, 72, 104), 1);
+	land_fill(24, 137, LAND_W - 48, 1, land_rgb(52, 64, 92));
+
+	usbdac_state_t st;
+	usbdac_get_state(&st);
+	uint16_t ink = land_rgb(0xDC, 0xE6, 0xFF);
+	uint16_t accent = land_rgb(0xA8, 0xC7, 0xFA);
+	uint16_t mute = land_rgb(0x93, 0x9F, 0xBC);
+
+	land_text_draw(&dac_font_small, 22, 14, "USB DAC", accent, 100);
+	const char *tag = st.error[0] ? "ERROR" : (st.starting ? "STARTING" : (!st.active ? "OFF" : (st.streaming ? "STREAMING" : "WAITING")));
+	int tag_w = land_text_width(&dac_font_small, tag, 100);
+	land_text_draw(&dac_font_small, LAND_W - 22 - tag_w, 14, tag,
+				   st.error[0] ? land_rgb(0xF2, 0xB8, 0xB5) : accent, 100);
+
+	char main_s[48], sub[48];
+	land_format_rate(&st, main_s, sizeof(main_s), sub, sizeof(sub));
+	if (!main_s[0]) snprintf(main_s, sizeof(main_s), "--");
+	// Choose the largest scale that fits the upper pane width.
+	int scale = 100;
+	int max_w = LAND_W - 44;
+	int nat_w = land_text_width(&dac_font_rate, main_s, 100);
+	if (nat_w > max_w) scale = max_w * 100 / nat_w;
+	if (scale < 35) scale = 35;
+	int main_h = (dac_font_rate.line_height * scale + 50) / 100;
+	int main_y = 18 + (88 - main_h) / 2;
+	if (main_y < 16) main_y = 16;
+	land_text_centered(&dac_font_rate, main_y, main_s, ink, scale, 10, LAND_W - 10);
+	if (sub[0]) {
+		land_text_centered(&dac_font_small, 104, sub, accent, 100, 10, LAND_W - 10);
+	}
+	if (st.error[0]) {
+		land_text_centered(&dac_font_small, 118, st.error, land_rgb(0xF2, 0xB8, 0xB5), 100, 20, LAND_W - 20);
+	} else if (!st.active && !st.starting) {
+		land_text_centered(&dac_font_small, 118, "CONNECT USB", mute, 100, 20, LAND_W - 20);
+	} else if (st.low_latency_fallback) {
+		land_text_centered(&dac_font_small, 118, "STANDARD BUFFER", mute, 100, 20, LAND_W - 20);
+	}
+
+	bool gain_on = musicsettings_high_gain();
+	bool lat_on = usbdac_low_latency_enabled();
+	uint16_t btn_off_fill = land_rgb(24, 29, 43);
+	uint16_t btn_off_border = land_rgb(92, 106, 140);
+	uint16_t btn_on_fill = land_rgb(0xA8, 0xC7, 0xFA);
+	uint16_t btn_on_border = land_rgb(0xD6, 0xE3, 0xFF);
+	uint16_t btn_on_ink = land_rgb(11, 29, 58);
+
+	bool gain_pressed = land_pressed_btn == 1;
+	bool lat_pressed = land_pressed_btn == 2;
+	uint16_t gfill = gain_on || gain_pressed ? btn_on_fill : btn_off_fill;
+	uint16_t gborder = gain_on || gain_pressed ? btn_on_border : btn_off_border;
+	uint16_t gink = gain_on || gain_pressed ? btn_on_ink : ink;
+	land_round_rect(LAND_GAIN_X, LAND_BTN_Y, LAND_GAIN_W, LAND_BTN_H, 18, gfill, gborder, 2);
+	int lh = dac_font_label.line_height;
+	int gly = LAND_BTN_Y + (LAND_BTN_H - lh) / 2;
+	land_text_centered(&dac_font_label, gly, "GAIN", gink, 100, LAND_GAIN_X, LAND_GAIN_X + LAND_GAIN_W);
+
+	uint16_t lfill = lat_on || lat_pressed ? btn_on_fill : btn_off_fill;
+	uint16_t lborder = lat_on || lat_pressed ? btn_on_border : btn_off_border;
+	uint16_t link = lat_on || lat_pressed ? btn_on_ink : ink;
+	land_round_rect(LAND_LAT_X, LAND_BTN_Y, LAND_LAT_W, LAND_BTN_H, 18, lfill, lborder, 2);
+	land_text_centered(&dac_font_label, gly, "L.LATENCY", link, 100, LAND_LAT_X, LAND_LAT_X + LAND_LAT_W);
+
+	land_text_centered(&dac_font_small, LAND_HINT_Y, "SWIPE BACK TO EXIT", mute, 100, 0, LAND_W);
+	display_video_blit_rgb565(land_buf, LAND_W, LAND_H, LAND_W, NULL);
+}
+static void land_timer_cb(lv_timer_t *t) {
+	(void)t;
+	if (land_active) land_render();
+}
+static void landscape_leave(void) {
+	if (!land_active) return;
+	land_active = false;
+	if (land_timer) { lv_timer_delete(land_timer); land_timer = NULL; }
+	if (land_touch) { lv_obj_delete(land_touch); land_touch = NULL; }
+	land_pressed = false;
+	land_pressed_btn = 0;
+	display_video_leave();
+}
+static void dac_exit_from_landscape(void) {
+	usbdac_stop();
+	landscape_leave();
+	last_serial = (unsigned)-1;
+	leaving = true;
+	lv_async_call(leave_async, NULL);
+}
+static void land_touch_cb(lv_event_t *e) {
+	lv_event_code_t code = lv_event_get_code(e);
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) return;
+	lv_point_t p;
+	lv_indev_get_point(indev, &p);
+	// Panel (portrait) -> landscape source: panel (x,y) shows src (319-y, x).
+	int lx = (LAND_W - 1) - p.y;
+	int ly = p.x;
+	if (code == LV_EVENT_PRESSED) {
+		land_pressed = true;
+		land_moved = false;
+		land_press_x = lx;
+		land_press_y = ly;
+		land_pressed_btn = 0;
+		if (lx >= LAND_GAIN_X && lx < LAND_GAIN_X + LAND_GAIN_W && ly >= LAND_BTN_Y && ly < LAND_BTN_Y + LAND_BTN_H) {
+			land_pressed_btn = 1;
+		} else if (lx >= LAND_LAT_X && lx < LAND_LAT_X + LAND_LAT_W && ly >= LAND_BTN_Y && ly < LAND_BTN_Y + LAND_BTN_H) {
+			land_pressed_btn = 2;
+		}
+	} else if (code == LV_EVENT_PRESSING) {
+		if (!land_pressed) return;
+		int dx = lx - land_press_x, dy = ly - land_press_y;
+		if (dx * dx + dy * dy > 14 * 14) {
+			land_moved = true;
+			land_pressed_btn = 0;
+		}
+	} else if (code == LV_EVENT_RELEASED) {
+		if (!land_pressed) return;
+		land_pressed = false;
+		int dx = lx - land_press_x, dy = ly - land_press_y;
+		int ady = dy < 0 ? -dy : dy;
+		// Back-direction swipe: from either screen edge inward, or a long
+		// rightward swipe (landscape back gesture).
+		if ((land_press_x < 84 && dx > 48 && ady < 80) ||
+			(land_press_x > LAND_W - 84 && dx < -48 && ady < 80) ||
+			(dx > 92 && ady < 64)) {
+			land_pressed_btn = 0;
+			dac_exit_from_landscape();
+			return;
+		}
+		if (!land_moved && land_pressed_btn) {
+			if (land_pressed_btn == 1) {
+				musicsettings_set_high_gain(!musicsettings_high_gain());
+			} else if (land_pressed_btn == 2) {
+				usbdac_set_low_latency(!usbdac_low_latency_enabled());
+				last_serial = (unsigned)-1;
+			}
+		}
+		land_pressed_btn = 0;
+	} else if (code == LV_EVENT_PRESS_LOST) {
+		land_pressed = false;
+		land_pressed_btn = 0;
+	}
+	if (land_active) land_render();
+}
+static void landscape_enter(void) {
+	if (land_active) return;
+	if (!display_video_enter()) return;
+	display_video_set_landscape(true);
+	land_touch = lv_obj_create(dacpage_screen);
+	lv_obj_set_size(land_touch, lv_pct(100), lv_pct(100));
+	lv_obj_set_pos(land_touch, 0, 0);
+	lv_obj_set_style_bg_opa(land_touch, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(land_touch, 0, 0);
+	lv_obj_set_style_pad_all(land_touch, 0, 0);
+	lv_obj_set_scrollable(land_touch, false);
+	lv_obj_set_clickable(land_touch, true);
+	lv_obj_set_event_bubble(land_touch, false);
+	lv_obj_add_event_cb(land_touch, land_touch_cb, LV_EVENT_ALL, NULL);
+	lv_obj_move_foreground(land_touch);
+	land_active = true;
+	land_timer = lv_timer_create(land_timer_cb, 33, NULL);
+	land_render();
+}
+
 static void loaded_cb(lv_event_t *e) {
 	(void)e;
+	page_active = true;
+	// In DAC mode the option is always on while this screen is open: opening
+	// the page arms DAC mode and it is stopped only when leaving the page.
+	if (!usbdac_is_active()) {
+		usbdac_state_t st;
+		usbdac_get_state(&st);
+		if (!st.starting) usbdac_start();
+	}
+	if (mode_switch) lv_obj_add_state(mode_switch, LV_STATE_CHECKED);
 	last_serial = (unsigned)-1;
 	refresh();
+}
+
+static void unloaded_cb(lv_event_t *e) {
+	(void)e;
+	page_active = false;
+	landscape_leave();
+	usbdac_stop();
+	last_serial = (unsigned)-1;
+	if (mode_switch) lv_obj_remove_state(mode_switch, LV_STATE_CHECKED);
 }
 
 void dacpage_init(gui_config_t *cfg) {
@@ -329,8 +688,9 @@ void dacpage_init(gui_config_t *cfg) {
 	refresh_charge_glyph();
 
 	lv_obj_add_event_cb(dacpage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(dacpage_screen, unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	switcher_set_back_guard(dacpage_screen, back_guard);
 
-	poll_timer = lv_timer_create(poll_cb, 500, NULL);
+	poll_timer = lv_timer_create(poll_cb, 250, NULL);
 	(void)poll_timer;
 }

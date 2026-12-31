@@ -18,6 +18,8 @@ bool bp_is_tempotec_v1(void);
 bool bp_is_hiby_r1(void);
 const char *bp_board_id(void);
 const char *bp_board_name(void);
+const char *bp_board_short(void);
+const char *bp_slogan(void);
 const char *bp_fb_path(void);
 const char *bp_touch_event(void);
 const char *bp_backlight_brightness(void);

@@ -3,7 +3,8 @@
 
 const hontoh_board_t hontoh_board_v1 = {
 	.id = "tempotec_v1",
-	.display_name = "TempoTec V1",
+		.display_name = "TempoTec V1",
+	.short_name = "V1",
 	.soc = "Ingenic X1600",
 	.dac = "Dual Cirrus Logic CS43131",
 	.screen_w = 240,

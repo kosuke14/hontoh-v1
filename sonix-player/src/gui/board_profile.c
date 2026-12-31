@@ -5,6 +5,7 @@
 
 #include "src/gui/fonts/fonts.h"
 #include <string.h>
+#include <stdio.h>
 #include "../../../kernel/boards/board.h"
 
 static const hontoh_board_t *bp_board(void) {
@@ -16,7 +17,7 @@ static const hontoh_board_t *bp_board(void) {
 // strong definition selected by BOARD=.
 __attribute__((weak)) const hontoh_board_t *hontoh_board_current(void) {
 	static const hontoh_board_t fallback = {
-		.id = "tempotec_v1", .display_name = "TempoTec V1",
+		.id = "tempotec_v1", .display_name = "TempoTec V1", .short_name = "V1",
 		.soc = "Ingenic X1600", .dac = "Dual Cirrus Logic CS43131",
 		.screen_w = 240, .screen_h = 320, .padding = 6, .status_bar_h = 24,
 		.tile_radius = 12, .screen_corner_radius = 16,
@@ -44,6 +45,12 @@ bool bp_is_hiby_r1(void) {
 
 const char *bp_board_id(void) { return bp_board()->id; }
 const char *bp_board_name(void) { return bp_board()->display_name; }
+const char *bp_board_short(void) { return bp_board()->short_name ? bp_board()->short_name : "V1"; }
+const char *bp_slogan(void) {
+	static char slogan[64];
+	snprintf(slogan, sizeof(slogan), "Pure %s, be light.", bp_board_short());
+	return slogan;
+}
 const char *bp_fb_path(void) { return bp_board()->fb_path; }
 const char *bp_touch_event(void) { return bp_board()->touch_event; }
 const char *bp_backlight_brightness(void) { return bp_board()->backlight_brightness; }

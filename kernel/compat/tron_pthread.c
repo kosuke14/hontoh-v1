@@ -29,6 +29,8 @@ struct tron_pthread {
 	void *ret;
 	volatile int detached;
 	volatile int done;
+	struct tron_pthread *next_det;
+	int on_det_list;
 	void *tls[TLS_KEYS];
 };
 
@@ -38,6 +40,8 @@ static __thread struct tron_pthread *g_self;
 static pthread_key_t g_next_key;
 static void (*g_key_dtor[TLS_KEYS])(void *);
 static volatile int g_key_lock;
+static struct tron_pthread *g_det_head;
+static volatile int g_det_lock;
 
 static void spin_lock(volatile int *l) {
 	while (__atomic_test_and_set(l, __ATOMIC_ACQUIRE)) sched_yield();
@@ -68,6 +72,50 @@ static struct tron_pthread *self_handle(void) {
 /* ------------------------------------------------------------------ */
 /* Threads                                                             */
 /* ------------------------------------------------------------------ */
+static void det_list_add(struct tron_pthread *th) {
+	spin_lock(&g_det_lock);
+	if (!th->on_det_list) {
+		th->next_det = g_det_head;
+		g_det_head = th;
+		th->on_det_list = 1;
+	}
+	spin_unlock(&g_det_lock);
+}
+
+// Recycle µITRON tasks and event flags of finished detached threads. Without
+// this every detached worker (library scans, art/cover jobs, Apple Music
+// streaming and sign-in workers) permanently consumes a task ID and event-flag
+// object, and after enough work pthread_create starts failing.
+static void reap_detached(void) {
+	struct tron_pthread *victims = NULL;
+	spin_lock(&g_det_lock);
+	struct tron_pthread **pp = &g_det_head;
+	while (*pp) {
+		struct tron_pthread *th = *pp;
+		bool finished = th->done != 0;
+		if (finished) {
+			T_RTSK r;
+			if (tk_ref_tsk(th->tskid, &r) == E_OK && r.tskstat != TTS_DMT) finished = false;
+		}
+		if (finished) {
+			*pp = th->next_det;
+			th->next_det = victims;
+			victims = th;
+			th->on_det_list = 0;
+		} else {
+			pp = &th->next_det;
+		}
+	}
+	spin_unlock(&g_det_lock);
+	while (victims) {
+		struct tron_pthread *th = victims;
+		victims = th->next_det;
+		if (th->done_flg > 0) tk_del_flg(th->done_flg);
+		tk_del_tsk(th->tskid);
+		free(th);
+	}
+}
+
 static void run_tls_destructors(struct tron_pthread *th) {
 	for (int i = 0; i < TLS_KEYS; i++) {
 		void *val = th->tls[i];
@@ -92,11 +140,20 @@ int tron_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
 				   void *(*start_routine)(void *), void *arg) {
 	if (!thread || !start_routine) return EINVAL;
 	ensure_kernel();
+	reap_detached();
 	struct tron_pthread *th = calloc(1, sizeof(*th));
 	if (!th) return ENOMEM;
-	T_CFLG cflg = {.iflgptn = 0};
-	th->done_flg = tk_cre_flg(&cflg);
-	if (th->done_flg < 0) { free(th); return EAGAIN; }
+	bool detached = attr && attr->a.detachstate == PTHREAD_CREATE_DETACHED;
+	th->detached = detached ? 1 : 0;
+	if (!detached) {
+		T_CFLG cflg = {.iflgptn = 0};
+		th->done_flg = tk_cre_flg(&cflg);
+		if (th->done_flg < 0) {
+			reap_detached();
+			th->done_flg = tk_cre_flg(&cflg);
+		}
+		if (th->done_flg < 0) { free(th); return EAGAIN; }
+	}
 	th->start = start_routine;
 	th->arg = arg;
 	size_t stksz = TRON_THREAD_STACK_DEFAULT;
@@ -111,15 +168,21 @@ int tron_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
 	};
 	th->tskid = tk_cre_tsk(&ctsk);
 	if (th->tskid < 0) {
-		tk_del_flg(th->done_flg);
+		if (th->done_flg > 0) tk_del_flg(th->done_flg);
 		free(th);
 		return EAGAIN;
 	}
-	if (attr && attr->a.detachstate == PTHREAD_CREATE_DETACHED) th->detached = 1;
+	if (detached) det_list_add(th);
 	ER er = tk_sta_tsk(th->tskid, (VP_INT)(uintptr_t)th);
 	if (er != E_OK) {
+		if (detached) {
+			spin_lock(&g_det_lock);
+			struct tron_pthread **pp = &g_det_head;
+			while (*pp) { if (*pp == th) { *pp = th->next_det; break; } pp = &(*pp)->next_det; }
+			spin_unlock(&g_det_lock);
+		}
 		tk_del_tsk(th->tskid);
-		tk_del_flg(th->done_flg);
+		if (th->done_flg > 0) tk_del_flg(th->done_flg);
 		free(th);
 		return EAGAIN;
 	}
@@ -148,7 +211,10 @@ int tron_pthread_join(pthread_t thread, void **retval) {
 
 int tron_pthread_detach(pthread_t thread) {
 	if (!thread) return EINVAL;
+	if (thread == &g_main_handle) return 0;
 	thread->detached = 1;
+	det_list_add(thread);
+	reap_detached();
 	return 0;
 }
 
@@ -229,6 +295,13 @@ static void mutex_ensure(pthread_mutex_t *m) {
 		int type = m->_type;
 		T_CMTX cmtx = {.mtxatr = 0};
 		int id = tk_cre_mtx(&cmtx);
+		if (id <= 0) {
+			// Out of kernel mutex objects: leave the mutex uninitialised so a
+			// later attempt can succeed instead of locking a dead handle.
+			m->_mtxid = 0;
+			__atomic_store_n(&m->_state, 0, __ATOMIC_RELEASE);
+			return;
+		}
 		m->_mtxid = id;
 		m->_type = type;
 		m->_owner = 0;
@@ -262,7 +335,7 @@ int tron_pthread_mutex_destroy(pthread_mutex_t *m) {
 static int mutex_lock_common(pthread_mutex_t *m, TMO tmo) {
 	if (!m) return EINVAL;
 	mutex_ensure(m);
-	if (m->_mtxid <= 0) return EINVAL;
+	if (m->_mtxid <= 0) return ENOMEM;
 	ID self = tk_get_tid();
 	if (m->_owner == self) {
 		if (m->_type == PTHREAD_MUTEX_RECURSIVE) {
@@ -299,7 +372,7 @@ int tron_pthread_mutex_timedlock(pthread_mutex_t *m, const struct timespec *abst
 int tron_pthread_mutex_unlock(pthread_mutex_t *m) {
 	if (!m) return EINVAL;
 	mutex_ensure(m);
-	if (m->_mtxid <= 0) return EINVAL;
+	if (m->_mtxid <= 0) return ENOMEM;
 	ID self = tk_get_tid();
 	if (m->_owner != self) return EPERM;
 	if (m->_type == PTHREAD_MUTEX_RECURSIVE && m->_recursion > 1) {

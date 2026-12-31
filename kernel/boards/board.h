@@ -14,6 +14,7 @@
 typedef struct hontoh_board {
 	const char *id;              /* build-time id, e.g. "tempotec_v1" */
 	const char *display_name;    /* user-facing model name */
+	const char *short_name;      /* slogan model code, e.g. V1 / R1 */
 	const char *soc;             /* e.g. "Ingenic X1600" */
 	const char *dac;             /* audio codec description */
 	int screen_w;                /* native portrait panel width */

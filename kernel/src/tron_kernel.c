@@ -13,11 +13,11 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-#define MAX_TASKS 128
-#define MAX_SEM   128
-#define MAX_FLG   128
+#define MAX_TASKS 256
+#define MAX_SEM   512
+#define MAX_FLG   512
 #define MAX_MBX   128
-#define MAX_MTX    96
+#define MAX_MTX   384
 #define MAX_MPL    32
 #define MAX_MPF    16
 #define MAX_MBF    16
@@ -49,6 +49,7 @@ typedef struct tron_task {
 	void *port;
 	TASK_ENTRY entry;
 	VP_INT exinf;
+	SZ stksz;
 	UINT wupcnt;
 	UINT suscnt;
 	UINT actcnt;
@@ -391,6 +392,7 @@ ID tk_cre_tsk(const T_CTSK *pk_ctsk) {
 	t->state = TTS_DMT;
 	t->entry = pk_ctsk->task;
 	t->exinf = pk_ctsk->exinf;
+	t->stksz = pk_ctsk->stksz;
 	t->wait_result = E_OK;
 	if (pk_ctsk->name) {
 		strncpy(t->name, pk_ctsk->name, TRON_NAME_LEN - 1);
@@ -419,7 +421,7 @@ ER tk_sta_tsk(ID tskid, VP_INT exinf) {
 	t->exinf = exinf;
 	t->state = TTS_RUN;
 	t->wupcnt = 0;
-	size_t stksz = 64 * 1024;
+	size_t stksz = t->stksz ? (size_t)t->stksz : (256u * 1024u);
 	if (!t->port) {
 		t->port = tron_port_spawn(t, task_trampoline, t, stksz);
 		if (!t->port) {

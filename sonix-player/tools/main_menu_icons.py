@@ -33,9 +33,12 @@ from pathlib import Path
 
 try:
     from PIL import Image
-    import resvg_py
 except ImportError as exc:
-    raise SystemExit("needs resvg-py and pillow: pip install resvg-py==0.5.0 pillow==12.3.0") from exc
+    raise SystemExit("needs pillow: pip install pillow") from exc
+try:
+    import resvg_py
+except ImportError:
+    resvg_py = None
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets" / "icons"
@@ -54,10 +57,14 @@ COLORS = (
 
 
 def render_glyph(filename, size):
-    png = resvg_py.svg_to_bytes(
-        svg_path=str(ASSETS / filename), width=size, height=size,
-        skip_system_fonts=True,
-    )
+    if resvg_py is not None:
+        png = resvg_py.svg_to_bytes(
+            svg_path=str(ASSETS / filename), width=size, height=size,
+            skip_system_fonts=True,
+        )
+    else:
+        import cairosvg
+        png = cairosvg.svg2png(url=str(ASSETS / filename), output_width=size, output_height=size)
     image = Image.open(io.BytesIO(png)).convert("RGBA")
     assert image.size == (size, size)
     alpha = image.getchannel("A").tobytes()

@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 lv_style_t theme_style_screen;
 lv_style_t theme_style_panel;
@@ -506,9 +507,122 @@ static lv_color_t tint_with(lv_color_t c, lv_color_t accent, float strength) {
 	return lv_color_make(out[0], out[1], out[2]);
 }
 
+// ---------------------------------------------------------------------------
+// Material Design 3 / Material You dynamic tonal palettes
+//
+// A seed colour is converted to CIELAB, then tonal ramps are generated at
+// Material 3 luminance tones (L* = tone). Neutral and neutral-variant ramps
+// keep a small amount of the seed chroma, while primary, secondary and
+// tertiary keep more and rotate the tertiary hue. Out-of-gamut chroma is
+// reduced until the tone fits sRGB. Dark and Light themes use these ramps for
+// their full scheme, so choosing any accent regenerates a coherent Material
+// You colour system rather than just recolouring one button.
+// ---------------------------------------------------------------------------
+typedef struct { double L, a, b; } md3_lab_t;
+
+static double md3_srgb_to_lin(double c) {
+	return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+static double md3_lin_to_srgb(double c) {
+	return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+static double md3_lab_f(double t) {
+	return t > 0.008856 ? cbrt(t) : (7.787 * t + 16.0 / 116.0);
+}
+static double md3_lab_finv(double t) {
+	double t3 = t * t * t;
+	return t3 > 0.008856 ? t3 : (t - 16.0 / 116.0) / 7.787;
+}
+static md3_lab_t md3_rgb_to_lab(lv_color_t c) {
+	double r = md3_srgb_to_lin(c.red / 255.0);
+	double g = md3_srgb_to_lin(c.green / 255.0);
+	double b = md3_srgb_to_lin(c.blue / 255.0);
+	double x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
+	double y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
+	double z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;
+	double fx = md3_lab_f(x), fy = md3_lab_f(y), fz = md3_lab_f(z);
+	md3_lab_t out = {116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)};
+	return out;
+}
+static bool md3_lab_to_rgb(md3_lab_t c, lv_color_t *out) {
+	double fy = (c.L + 16.0) / 116.0;
+	double fx = fy + c.a / 500.0;
+	double fz = fy - c.b / 200.0;
+	double x = md3_lab_finv(fx) * 0.95047;
+	double y = md3_lab_finv(fy);
+	double z = md3_lab_finv(fz) * 1.08883;
+	double r = 3.2404542 * x - 1.5371385 * y - 0.4985314 * z;
+	double g = -0.9692660 * x + 1.8760108 * y + 0.0415560 * z;
+	double b = 0.0556434 * x - 0.2040259 * y + 1.0572252 * z;
+	if (r < -0.001 || r > 1.001 || g < -0.001 || g > 1.001 || b < -0.001 || b > 1.001) {
+		return false;
+	}
+	if (r < 0) r = 0;
+	if (g < 0) g = 0;
+	if (b < 0) b = 0;
+	if (r > 1) r = 1;
+	if (g > 1) g = 1;
+	if (b > 1) b = 1;
+	*out = lv_color_make((uint8_t)(md3_lin_to_srgb(r) * 255.0 + 0.5),
+						 (uint8_t)(md3_lin_to_srgb(g) * 255.0 + 0.5),
+						 (uint8_t)(md3_lin_to_srgb(b) * 255.0 + 0.5));
+	return true;
+}
+static lv_color_t md3_tone(lv_color_t seed, double tone, double chroma_scale, double hue_shift_deg) {
+	if (tone < 0) tone = 0;
+	if (tone > 100) tone = 100;
+	md3_lab_t s = md3_rgb_to_lab(seed);
+	double chroma = hypot(s.a, s.b) * chroma_scale;
+	double hue = atan2(s.b, s.a) + hue_shift_deg * (3.14159265358979323846 / 180.0);
+	lv_color_t out = lv_color_make(128, 128, 128);
+	for (int i = 0; i < 48; i++) {
+		md3_lab_t c = {tone, chroma * cos(hue), chroma * sin(hue)};
+		if (md3_lab_to_rgb(c, &out)) {
+			return out;
+		}
+		chroma *= 0.92;
+	}
+	md3_lab_t grey = {tone, 0, 0};
+	md3_lab_to_rgb(grey, &out);
+	return out;
+}
+
+static theme_palette_t md3_active;
+
+static void build_material_you(theme_palette_t *out, lv_color_t seed, bool dark) {
+	// neutral / neutral-variant ramps keep the seed's hue at low chroma
+	const double N = 0.10;
+	const double NV = 0.24;
+	if (dark) {
+		out->screen_bg = md3_tone(seed, 6, N, 0);       // surfaceDim
+		out->surface = md3_tone(seed, 12, N, 0);        // surfaceContainer
+		out->surface_pressed = md3_tone(seed, 18, N, 0); // surfaceContainerHigh
+		out->panel = md3_tone(seed, 10, N, 0);          // surfaceContainerLow
+		out->cover_bg = md3_tone(seed, 4, N, 0);        // surfaceContainerLowest
+		out->text_primary = md3_tone(seed, 90, N, 0);   // onSurface
+		out->text_secondary = md3_tone(seed, 80, NV, 0); // onSurfaceVariant
+	} else {
+		out->screen_bg = md3_tone(seed, 98, N, 0);
+		out->surface = md3_tone(seed, 100, N, 0);
+		out->surface_pressed = md3_tone(seed, 90, N, 0);
+		out->panel = md3_tone(seed, 96, N, 0);
+		out->cover_bg = md3_tone(seed, 92, N, 0);
+		out->text_primary = md3_tone(seed, 10, N, 0);
+		out->text_secondary = md3_tone(seed, 40, NV, 0);
+	}
+	out->accent = seed; // the chosen seed stays the accent identity
+	out->dark = dark;
+}
+
 // Points `active` at the chosen preset, or at a tinted copy of it.
 static void rebuild_active(void) {
 	theme_palette_t *base = selected_palette();
+
+	if (selected_kind == THEME_KIND_DARK || selected_kind == THEME_KIND_LIGHT) {
+		build_material_you(&md3_active, base->accent, base->dark);
+		active = &md3_active;
+		return;
+	}
 
 	if (!dynamic_tint) {
 		active = base;
@@ -542,6 +656,33 @@ static void apply_md3_roles(void) {
 	lv_color_t accent = active->accent;
 	lv_color_t surface = active->surface;
 	lv_color_t ink = active->text_primary;
+	bool md3_default = selected_kind == THEME_KIND_DARK || selected_kind == THEME_KIND_LIGHT;
+	if (md3_default) {
+		lv_color_t error_seed = lv_color_make(179, 38, 30);
+		if (dark) {
+			g_md3_surface_low = md3_tone(accent, 10, 0.10, 0);
+			g_md3_surface_high = md3_tone(accent, 17, 0.10, 0);
+			g_md3_surface_highest = md3_tone(accent, 22, 0.10, 0);
+			g_md3_primary_container = md3_tone(accent, 30, 0.90, 0);
+			g_md3_on_primary_container = md3_tone(accent, 90, 0.35, 0);
+			g_md3_secondary_container = md3_tone(accent, 30, 0.40, 0);
+			g_md3_outline = md3_tone(accent, 60, 0.24, 0);
+			g_md3_outline_variant = md3_tone(accent, 30, 0.24, 0);
+			g_md3_error = md3_tone(error_seed, 80, 0.80, 0);
+		} else {
+			g_md3_surface_low = md3_tone(accent, 96, 0.10, 0);
+			g_md3_surface_high = md3_tone(accent, 92, 0.10, 0);
+			g_md3_surface_highest = md3_tone(accent, 90, 0.10, 0);
+			g_md3_primary_container = md3_tone(accent, 90, 0.55, 0);
+			g_md3_on_primary_container = md3_tone(accent, 10, 0.45, 0);
+			g_md3_secondary_container = md3_tone(accent, 90, 0.30, 0);
+			g_md3_outline = md3_tone(accent, 50, 0.24, 0);
+			g_md3_outline_variant = md3_tone(accent, 80, 0.24, 0);
+			g_md3_error = md3_tone(error_seed, 40, 0.80, 0);
+		}
+		g_md3_on_surface_variant = active->text_secondary;
+		return;
+	}
 	// Surface containers step from page (low) through card (base) to raised
 	// tonal panels (high/highest), with a faint accent bias for Material You.
 	g_md3_surface_low = md3_mix(active->screen_bg, surface, 60);
@@ -580,7 +721,12 @@ static void apply_palette(void) {
 	lv_style_set_bg_color(&theme_style_panel, active->panel);
 	lv_style_set_bg_opa(&theme_style_panel, glass ? THEME_GLASS_PANEL_OPA : LV_OPA_COVER);
 
-	lv_style_set_bg_color(&theme_style_card, glass ? active->surface : g_md3_surface_high);
+	bool md3_default_theme = selected_kind == THEME_KIND_DARK || selected_kind == THEME_KIND_LIGHT;
+	lv_color_t card_bg = glass ? active->surface
+		: (md3_default_theme ? (active->dark ? g_md3_surface_high : active->surface)
+		   : (selected_kind == THEME_KIND_OLED ? active->surface
+			  : (selected_kind == THEME_KIND_TOKYO_NIGHT || selected_kind == THEME_KIND_AMBER_ON_BLACK ? active->surface : g_md3_surface_high)));
+	lv_style_set_bg_color(&theme_style_card, card_bg);
 	lv_style_set_text_color(&theme_style_card, active->text_primary);
 	lv_style_set_bg_opa(&theme_style_card, glass ? THEME_GLASS_CARD_OPA : LV_OPA_COVER);
 

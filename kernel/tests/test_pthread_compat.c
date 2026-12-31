@@ -73,6 +73,21 @@ static void *tls_user(void *arg) {
 	return (void *)9;
 }
 
+static void *storm_worker(void *arg) {
+	atomic_int *count = (atomic_int *)arg;
+	atomic_fetch_add(count, 1);
+	return NULL;
+}
+
+static void *big_stack_worker(void *arg) {
+	(void)arg;
+	volatile unsigned char buf[120 * 1024];
+	for (size_t i = 0; i < sizeof(buf); i++) buf[i] = (unsigned char)(i * 31u);
+	unsigned sum = 0;
+	for (size_t i = 0; i < sizeof(buf); i += 97) sum += buf[i];
+	return (void *)(intptr_t)(sum ? 42 : 0);
+}
+
 int main(void) {
 	CHECK(tron_kernel_init() == E_OK);
 	CHECK(tk_get_tid() == 1);
@@ -146,6 +161,39 @@ int main(void) {
 	CHECK(tron_sleep_us(5000) == 0);
 	CHECK(tk_get_tim(&t1) == E_OK);
 	CHECK(t1 - t0 >= 3);
+
+	/* Resource-recycling stress: many detached workers over time must not
+	 * exhaust task/flag tables, and requested stack sizes must be honoured. */
+	static atomic_int storm_count;
+	struct storm_arg { int id; };
+	for (int i = 0; i < 320; i++) {
+		pthread_attr_t da;
+		CHECK(pthread_attr_init(&da) == 0);
+		CHECK(pthread_attr_setdetachstate(&da, PTHREAD_CREATE_DETACHED) == 0);
+		pthread_t dt;
+		int rc = pthread_create(&dt, &da, storm_worker, (void *)(intptr_t)&storm_count);
+		CHECK(rc == 0);
+		pthread_attr_destroy(&da);
+		for (int spin = 0; spin < 2000 && atomic_load(&storm_count) < i + 1; spin++)
+			tk_dly_tsk(1);
+		CHECK(atomic_load(&storm_count) == i + 1);
+	}
+
+	/* Concurrent mutex objects beyond the old 96-object ceiling. */
+	static pthread_mutex_t many[200];
+	for (int i = 0; i < 200; i++) {
+		CHECK(pthread_mutex_init(&many[i], NULL) == 0);
+		CHECK(pthread_mutex_lock(&many[i]) == 0);
+		CHECK(pthread_mutex_unlock(&many[i]) == 0);
+	}
+	for (int i = 0; i < 200; i++) CHECK(pthread_mutex_destroy(&many[i]) == 0);
+
+	/* A worker needing ~120 KB of stack must not overflow the old 64 KB
+	 * kernel default. */
+	pthread_t big;
+	CHECK(pthread_create(&big, NULL, big_stack_worker, NULL) == 0);
+	rv = NULL;
+	CHECK(pthread_join(big, &rv) == 0 && (int)(intptr_t)rv == 42);
 
 	printf(failures ? "pthread compat tests: %d FAILURE(S)\n" : "pthread compat tests: all passed\n", failures);
 	return failures ? 1 : 0;

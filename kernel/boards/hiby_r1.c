@@ -13,7 +13,8 @@
 
 const hontoh_board_t hontoh_board_hiby_r1 = {
 	.id = "hiby_r1",
-	.display_name = "HiBy R1",
+		.display_name = "HiBy R1",
+	.short_name = "R1",
 	.soc = "Ingenic X1600-class",
 	.dac = "HiBy R1 DAC",
 	.screen_w = 320,

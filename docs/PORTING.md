@@ -9,7 +9,7 @@ already included as preparation for the next port.
 Board constants live in `kernel/boards/`:
 
 - `board.h` defines `hontoh_board_t` (panel geometry, UI scale, device nodes,
-  capability flags).
+  capability flags, slogan model code `short_name`).
 - `tempotec_v1.c` is the reference TempoTec V1 profile.
 - `hiby_r1.c` is the prepared HiBy R1 profile (320×480 regular geometry).
 - `board.c` selects one descriptor at build time.
@@ -34,14 +34,29 @@ descriptor.
    power state, ALSA card and SD mount.
 2. Export it from `kernel/boards/board.h` and map `BOARD=<id>` in
    `sonix-player/Makefile`.
-3. Verify the touch device name hint and calibration in your BSP. If the panel
+3. Set `short_name` to the model code used in the Hontoh slogan
+   (`Pure <short_name>, be light.`), e.g. `V1` for TempoTec Variations V1 or
+   `R1` for HiBy R1. The home screen composes the slogan at build time from
+   `bp_slogan()` / `bp_board_short()`.
+
+   **Slogan abbreviation rules**
+
+   - Use an established family abbreviation when the product line is commonly
+     known by one: Sony Walkman -> `WM` (e.g. `Pure WM, be light.`).
+   - Otherwise use the model/generation letters and number from the product
+     name without spaces: TempoTec Variations V1 -> `V1`, HiBy R1 -> `R1`,
+     HiBy R3 Pro II -> `R3P2` (or `R3` if the board only covers R3).
+   - Keep it uppercase, 1–4 characters, no punctuation. Add an explicit
+     `short_name` to the board descriptor rather than deriving it in shared UI
+     code, so unusual model names stay readable and testable.
+4. Verify the touch device name hint and calibration in your BSP. If the panel
    resolution differs, check `bp_pick()` call sites and the regular-layout
    branches that are already wired through the board profile.
-4. Kernel: `kernel/src/tron_kernel.c` is portable C. A new SoC only needs a
+6. Kernel: `kernel/src/tron_kernel.c` is portable C. A new SoC only needs a
    port implementing `port/tron_port.h` (kernel lock, monotonic clock, task
    contexts, periodic tick). The existing `port/tron_port_native.c` can be used
    wherever a POSIX-like board runtime exists.
-5. Audio/input/storage drivers remain in `sonix-player/src/system/` and talk to
+7. Audio/input/storage drivers remain in `sonix-player/src/system/` and talk to
    the board through the paths in the descriptor.
 
 ## HiBy R1 checklist

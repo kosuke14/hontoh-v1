@@ -15,10 +15,20 @@ Reference guidelines:
 
 ## What changed
 
-- **Tonal surfaces instead of flat grey cards.** Dark and Light palettes now
-  use Material 3-style tonal neutrals, with raised surface containers and an
-  accent-derived primary container. The accent picker remains dynamic, so the
-  tonal roles follow the chosen seed colour.
+- **Material Symbols Rounded icon set.** Monochrome UI glyphs are generated from
+  Google Material Symbols Rounded (`assets/icons/`, `tools/material_symbols.py`),
+  including the home and section tile artwork in a tonal rounded style. Apple
+  AirPods artwork, brand marks and quality badges keep their bespoke art.
+- **Material You dynamic colour.** Dark and Light are generated from the chosen
+  accent seed through CIELAB tonal ramps (`md3_tone()` in
+  `src/gui/shell/theme.c`): neutral/neutral-variant surfaces, primary and
+  secondary containers, outline roles and error roles follow Material 3 tonal
+  values, so every accent produces a coherent Material You scheme. Named themes
+  (Tokyo Night, Amber on Black, OLED, Liquid Glass) keep their distinctive
+  palette while adopting the shared shape, icon and motion language.
+- **Tonal surfaces instead of flat grey cards.** Dark and Light palettes use
+  Material 3-style tonal neutrals, with raised surface containers and an
+  accent-derived primary container.
 - **Rounded-rectangle shape language.** Card corners use the 12 px medium
   shape, small controls use 8 px, dialogs use 20 px, and the V1 corner mask
   remains 16 px. Pill/circle radii were removed from ordinary buttons, list
@@ -32,9 +42,36 @@ Reference guidelines:
   page slides use emphasized decelerate easing and a 300 ms travel time.
   Motion helpers (`theme_motion_emphasized`, `theme_motion_standard`) and
   shape/spacing/state tokens (`src/gui/shell/md3.h`) are shared across pages.
+- **Control centre transparency.** The quick panel sheet is a slightly
+  translucent tonal pane (`LV_OPA_80`) with `LV_OPA_90` cards and a hairline
+  outline, so the page beneath shows faintly while controls stay legible.
+- **Hontoh logo.** The mark is a large rounded H with `RE` and `AL` stacked in
+  its gap, rendered from Google Sans Flex with distinct weight/width/roundness
+  axes (`tools/make_logo.py`). It appears in the README banner, boot images,
+  home header and About/version page. Slogan: `Pure <model>, be light.` where
+  `<model>` comes from `bp_board_short()` (`V1` on TempoTec V1, `R1` on HiBy
+  R1; abbreviation rules are in `docs/PORTING.md`).
 - **Compact-screen ergonomics.** Touch targets stay at least 40–44 px, the
   8 px spacing rhythm is preserved, and no layout geometry was enlarged beyond
   the V1 panel.
+
+## Landscape USB DAC mode
+
+Opening the DAC page arms DAC mode automatically and keeps the option on for
+the whole time the page is open (it is stopped when leaving). While DAC mode is
+starting or active the panel switches to a direct 320×240 landscape layout:
+
+- upper half: the host's negotiated sample rate in a huge Google Sans Flex
+  display face (tight viewBox glyphs, `tools/make_dac_font.py`), with status
+  and fallback notices underneath;
+- lower half: two tonal rounded buttons at the same font size — **GAIN**
+  (high/low gain, filled when high) and **L.LATENCY** (low-latency buffer,
+  filled when on);
+- a back-direction edge swipe (from either landscape edge inward) exits DAC
+  mode and returns to the previous screen.
+
+The direct framebuffer path reuses the existing landscape video blit and touch
+mapping (`x_l = 319 − y_panel`, `y_l = x_panel`).
 
 ## Token reference
 

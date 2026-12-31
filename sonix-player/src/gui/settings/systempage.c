@@ -114,6 +114,7 @@ static void factory_clicked_cb(lv_event_t *e) {
 #define SD_LOW_PERCENT 10
 
 static lv_obj_t *sd_value;
+static lv_obj_t *about_logo;
 static lv_obj_t *sd_bar;
 
 static void sd_refresh(void) {
@@ -406,10 +407,33 @@ static void sysinfo_loaded_cb(lv_event_t *e) {
 static void refresh_theme(void) {
 	sd_refresh();
 	refresh_fork_qr();
+	if (about_logo) {
+		lv_image_set_src(about_logo,
+			theme_is_dark() ? &icon_hontoh_logo : &icon_hontoh_logo_light);
+	}
 }
 
 static void build_sysinfo_page(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(sysinfo_screen, cfg, "system_about");
+
+	// Hontoh brand mark at the top of the version information page.
+	lv_obj_t *brand = lv_obj_create(container);
+	const bool brand_compact = bp_is_tempotec_v1();
+	int brand_side = brand_compact ? 72 : 120;
+	lv_obj_set_width(brand, lv_pct(100));
+	lv_obj_set_height(brand, brand_side + 8);
+	lv_obj_set_style_bg_opa(brand, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(brand, 0, 0);
+	lv_obj_set_style_shadow_width(brand, 0, 0);
+	lv_obj_set_style_pad_all(brand, 0, 0);
+	lv_obj_set_scrollable(brand, false);
+	lv_obj_set_clickable(brand, false);
+	about_logo = lv_image_create(brand);
+	lv_obj_set_size(about_logo, brand_side, brand_side);
+	lv_image_set_inner_align(about_logo, LV_IMAGE_ALIGN_CONTAIN);
+	lv_image_set_src(about_logo,
+		theme_is_dark() ? &icon_hontoh_logo : &icon_hontoh_logo_light);
+	lv_obj_center(about_logo);
 
 	// --- device and DAC: two read-only rows ---
 	// Both come from system-info.json, which is the one place that knows which
