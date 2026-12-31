@@ -4173,7 +4173,7 @@ static const char *const TAB_TITLE_KEYS[AMP_TAB_COUNT] = {
 	"amp_tab_home", "amp_tab_new", "amp_tab_radio", "amp_tab_library", "amp_tab_search",
 };
 static const lv_image_dsc_t *const TAB_ICONS[AMP_TAB_COUNT] = {
-	&icon_music2, &icon_star, &icon_menu_radio, &icon_list_music, &icon_search,
+	&icon_applemusic_tab, &icon_star, &icon_menu_radio, &icon_list_music, &icon_search,
 };
 
 static void icon_box(lv_obj_t *icon, const lv_image_dsc_t *src, int box) {
@@ -5347,7 +5347,7 @@ static void build_main_ui(gui_config_t *cfg) {
 	// these full-screen layers; their own children remain interactive.
 	lv_obj_set_clickable(welcome_layer, false);
 	lv_obj_t *brand = lv_image_create(welcome_layer);
-	icon_box(brand, &icon_music2, 52);
+	icon_box(brand, &icon_applemusic, 52);
 	lv_obj_set_style_image_recolor(brand, theme()->accent, 0);
 	lv_obj_set_style_image_recolor_opa(brand, LV_OPA_COVER, 0);
 	lv_obj_t *hero = lv_label_create(welcome_layer);

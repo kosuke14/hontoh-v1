@@ -18,15 +18,17 @@ PACKER = REPO / "sonix-packer" / "assets" / "V1" / "etc"
 SHOTS = REPO / "screenshots"
 
 # Google Sans Flex axes: opsz, wdth, wght, ROND, slnt
-# H: less wide and much less rounded than the first mark.
-AX_H = [144, 90, 850, 28, 0]
-# REAL pairs: compact rounded manuscript-paper hand.
-AX_PAIR = [72, 86, 760, 48, 0]
+# H: moderate weight/width and restrained roundness, centred in the square.
+AX_H = [144, 92, 640, 20, 0]
+# REAL pairs: same family, expressive manuscript hand.
+AX_PAIR = [72, 88, 620, 32, 0]
 
-DARK_H = ((0x7F, 0xB0, 0xFF), (0x2F, 0x6F, 0xD6))
-DARK_P = ((0xE8, 0xDC, 0xFF), (0xB8, 0x9C, 0xFF))
-LIGHT_H = ((0x3B, 0x82, 0xF6), (0x17, 0x40, 0x8F))
-LIGHT_P = ((0x6B, 0x4F, 0xC7), (0x4A, 0x2F, 0x8F))
+# Flat Material 3 purple: H, frames and REAL share one solid colour.
+# No gradients, no blue bias, and no background fill behind the cells.
+DARK_H = ((0xD0, 0xBC, 0xFF), (0xD0, 0xBC, 0xFF))
+DARK_P = DARK_H
+LIGHT_H = ((0x67, 0x50, 0xA4), (0x67, 0x50, 0xA4))
+LIGHT_P = LIGHT_H
 
 
 def font_at(size, axes):
@@ -63,7 +65,8 @@ def gradient(size, top, bottom):
 def paste_mask(canvas, mask, color_top, color_bottom, box):
     x, y, w, h = box
     m = mask.resize((w, h), Image.LANCZOS) if mask.size != (w, h) else mask
-    fill = gradient((w, h), color_top, color_bottom)
+    # Flat fill: the logo deliberately has no gradient.
+    fill = Image.new("RGBA", (w, h), tuple(color_top) + (255,))
     fill.putalpha(m)
     canvas.alpha_composite(fill, (x, y))
 
@@ -81,17 +84,17 @@ def make_logo(size, dark):
     hy = (S - h_mask.height) // 2
     paste_mask(canvas, h_mask, ht, hb, (hx, hy, h_mask.width, h_mask.height))
 
-    # Measure the upper counter gap between H's stems to size the manuscript
-    # cells so REAL fits cleanly inside H.
+    # Measure the gap between H's stems and the crossbar to place the two
+    # manuscript cells in the upper and lower counters, filling the gap.
     hw, hh = h_mask.size
     occ = []
     for x in range(hw):
-        m = 0
+        mx = 0
         for y in range(int(hh * 0.15), int(hh * 0.30)):
             v = h_mask.getpixel((x, y))
-            if v > m:
-                m = v
-        occ.append(m)
+            if v > mx:
+                mx = v
+        occ.append(mx)
     cx = hw // 2
     left = cx
     while left > 0 and occ[left - 1] < 16:
@@ -100,36 +103,48 @@ def make_logo(size, dark):
     while right < hw - 1 and occ[right + 1] < 16:
         right += 1
     gap_w = max(4, right - left)
-    cell = min(int(gap_w * 0.86), int(hh * 0.33))
-    cell_gap = int(hh * 0.035)
-    total = cell * 2 + cell_gap
-    top = hy + (hh - total) // 2
+    # crossbar vertical extent at the centre of the gap
+    cross_top = cross_bot = -1
+    for y in range(hh):
+        if h_mask.getpixel((cx, y)) > 16:
+            if cross_top < 0:
+                cross_top = y
+            cross_bot = y
+    if cross_top < 0:
+        cross_top = int(hh * 0.44)
+        cross_bot = int(hh * 0.56)
 
-    # Vertical Japanese manuscript style: two pairs (RE then AL), each pair
-    # rotated 90 degrees clockwise inside its own square cell (masu), stacked
-    # top to bottom in the gap of H.
-    for text, cy_top in (("RE", top), ("AL", top + cell + cell_gap)):
-        pair = glyph_mask(text, AX_PAIR, int(cell * 0.84), int(cell * 0.84))
+    cell_w = max(4, int(gap_w * 0.96))
+    cell_x = hx + left + (gap_w - cell_w) // 2
+    pad_top = max(2, int(hh * 0.012))
+    pad_mid = max(2, int(hh * 0.010))
+    upper_y0 = hy + pad_top
+    upper_y1 = hy + cross_top - pad_mid
+    lower_y0 = hy + cross_bot + pad_mid
+    lower_y1 = hy + hh - pad_top
+
+    # Two square-ish manuscript cells (masu) stacked in the upper and lower
+    # counters. No cell background: only the flat outline and the rotated pair,
+    # both in the same flat colour as H.
+    for text, y0, y1 in (("RE", upper_y0, upper_y1), ("AL", lower_y0, lower_y1)):
+        cell_h = max(4, y1 - y0)
+        pair = glyph_mask(text, AX_PAIR, int(cell_w * 0.88), int(cell_h * 0.88))
         rotated = pair.rotate(-90, expand=True, resample=Image.BICUBIC)
-        # fit the rotated pair inside the cell with breathing room
-        max_w = int(cell * 0.82)
-        max_h = int(cell * 0.82)
+        max_w = int(cell_w * 0.82)
+        max_h = int(cell_h * 0.82)
         sc = min(max_w / rotated.width, max_h / rotated.height)
         rw = max(1, int(rotated.width * sc))
         rh = max(1, int(rotated.height * sc))
         rotated = rotated.resize((rw, rh), Image.LANCZOS)
-        cell_cx = S // 2
-        cell_cy = cy_top + cell // 2
-        # masu square frame (slightly rounded corners)
-        frame = Image.new("RGBA", (cell, cell), (0, 0, 0, 0))
+        cell_cx = cell_x + cell_w // 2
+        cell_cy = y0 + cell_h // 2
+        frame = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
         fd = ImageDraw.Draw(frame)
-        thick = max(2, int(S * 0.005))
-        rad = max(3, int(cell * 0.08))
-        cell_bg = (0x10, 0x14, 0x20, 255) if dark else (0xFA, 0xF8, 0xFF, 255)
-        fd.rounded_rectangle((0, 0, cell - 1, cell - 1), radius=rad,
-                             fill=cell_bg, outline=pt + (220,), width=thick)
-        canvas.alpha_composite(frame, (cell_cx - cell // 2, cell_cy - cell // 2))
-        # pair glyphs rotated 90° clockwise
+        thick = max(2, int(S * 0.004))
+        rad = max(3, int(min(cell_w, cell_h) * 0.06))
+        fd.rounded_rectangle((0, 0, cell_w - 1, cell_h - 1), radius=rad,
+                             outline=pt + (255,), width=thick)
+        canvas.alpha_composite(frame, (cell_x, y0))
         paste_mask(canvas, rotated, pt, pb,
                    (cell_cx - rw // 2, cell_cy - rh // 2, rw, rh))
     return canvas.resize((size, size), Image.LANCZOS)
@@ -137,11 +152,11 @@ def make_logo(size, dark):
 def boot_image(variant):
     W, H = 240, 320
     bg_colors = {
-        "logo": ((0x10, 0x12, 0x18), (0x18, 0x1E, 0x2E)),
-        "logo1": ((0x0C, 0x0E, 0x14), (0x15, 0x1A, 0x28)),
-        "logo2": ((0x14, 0x11, 0x1C), (0x1E, 0x19, 0x2E)),
-        "logo_space": ((0x08, 0x0E, 0x1A), (0x13, 0x22, 0x3A)),
-        "logo_travelling": ((0x0A, 0x10, 0x16), (0x16, 0x26, 0x30)),
+        "logo": ((0x12, 0x10, 0x17), (0x20, 0x1C, 0x28)),
+        "logo1": ((0x0E, 0x0C, 0x12), (0x1A, 0x16, 0x22)),
+        "logo2": ((0x16, 0x12, 0x1E), (0x24, 0x1D, 0x30)),
+        "logo_space": ((0x10, 0x0E, 0x18), (0x22, 0x1C, 0x30)),
+        "logo_travelling": ((0x12, 0x10, 0x14), (0x26, 0x20, 0x2A)),
     }
     top, bot = bg_colors[variant]
     img = Image.new("RGB", (1, H))
@@ -152,7 +167,7 @@ def boot_image(variant):
     # subtle M3 tonal rounded panels
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    accent = (0x35, 0x84, 0xE4) if variant in ("logo", "logo2") else (0x8A, 0x6D, 0xE8)
+    accent = (0x8B, 0x72, 0xC9)
     d.rounded_rectangle((24, 32, W - 24, H - 32), radius=28, fill=accent + (26,))
     d.rounded_rectangle((44, 62, W - 44, H - 62), radius=24, fill=(0x18, 0x1C, 0x28, 90))
     img.alpha_composite(layer)

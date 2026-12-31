@@ -3464,14 +3464,16 @@ static lv_obj_t *make_card(lv_obj_t *parent, int width, int height, int top_y) {
 	lv_obj_align(card, LV_ALIGN_TOP_MID, 0, top_y);
 	lv_obj_add_style(card, &theme_style_card, 0);
 	lv_obj_set_style_radius(card, qp_compact ? 12 : 20, 0);
-	// Control centre: slightly translucent Material 3 tonal panes with a
-	// hairline outline so the page underneath stays faintly visible.
+	// Control centre: dark translucent Material 3 panes. The panel behind is
+	// semi-transparent so the live page shows faintly; the cards stay dark and
+	// readable instead of washing out into the page beneath.
+	lv_obj_set_style_bg_color(card, theme_is_dark() ? theme()->surface : lv_color_mix(theme()->surface, lv_color_black(), 18), 0);
 	lv_obj_set_style_bg_opa(card, LV_OPA_90, 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_outline_width(card, 1, 0);
 	lv_obj_set_style_outline_pad(card, 0, 0);
 	lv_obj_set_style_outline_color(card, theme_outline_variant(), 0);
-	lv_obj_set_style_outline_opa(card, LV_OPA_40, 0);
+	lv_obj_set_style_outline_opa(card, LV_OPA_30, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, card_padding, 0);
 	lv_obj_set_scrollable(card, false);
@@ -3594,10 +3596,14 @@ static void panel_glass_frost_apply(void) {
 		lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_OPA, 0);
 		lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_RECOLOR, 0);
 		lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_RECOLOR_OPA, 0);
-		// Slight Material You transparency: the control centre is a frosted
-		// tonal sheet, not an opaque page, so the screen behind shows faintly.
-		lv_obj_set_style_bg_color(panel, theme()->screen_bg, 0);
-		lv_obj_set_style_bg_opa(panel, LV_OPA_80, 0);
+		// Semi-transparent control-centre background: a dark tonal scrim
+		// that lets the page behind show slightly without brightening the
+		// sheet or hurting text contrast.
+		lv_color_t scrim = theme_is_dark()
+			? lv_color_mix(theme()->screen_bg, lv_color_black(), 70)
+			: lv_color_mix(theme()->screen_bg, lv_color_black(), 45);
+		lv_obj_set_style_bg_color(panel, scrim, 0);
+		lv_obj_set_style_bg_opa(panel, LV_OPA_70, 0);
 	}
 }
 

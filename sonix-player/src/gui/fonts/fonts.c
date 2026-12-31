@@ -18,7 +18,7 @@
 #include "src/system/core/lang.h"
 
 // All text is drawn through LVGL's FreeType binding. The regular UI and script
-// faces ship in FONT_DIR; MiSans Bold can instead be staged from the card's
+// faces ship in FONT_DIR; Noto Sans Bold can instead be staged from the card's
 // Fonts folder when the user installs the optional companion. One FT_Face per
 // file serves however many sizes use it; glyphs are rasterised on demand into
 // a shared LRU cache.
@@ -31,7 +31,7 @@
 // Which face they are filled from is a setting (Settings -> Appearance -> UI
 // font; see the table below). Every font FreeType creates for a face is
 // recorded as it is made, so the whole face -- the file itself, the script
-// faces behind it and MiSans at the end -- can be handed back and another
+// faces behind it and Noto Sans at the end -- can be handed back and another
 // built in its place. The face being switched to is built beside the one on
 // screen and only copied in once it is complete, so a face that will not open
 // leaves the interface as it is.
@@ -85,7 +85,7 @@ typedef struct {
 #define FACE_DEFAULT_ID "default"
 
 static const ui_face_t faces[] = {
-	{FACE_DEFAULT_ID, "MiSans", FONT_DEFAULT_FILES, FONT_BOLD_FILES},
+	{FACE_DEFAULT_ID, "Noto Sans", FONT_DEFAULT_FILES, FONT_BOLD_FILES},
 	{"neon", "Neon 80s", FONT_NEON_FILES, NULL},
 };
 
@@ -106,7 +106,7 @@ static const ui_face_t faces[] = {
 #define CARD_NAME_MAX 96
 #define CARD_LABEL_MAX 24 // what a pill can say before it is cut short
 #define CARD_LIST_MAX 16                   // how many the picker lists
-#define CARD_BYTES_MAX (8 * 1024 * 1024) // An optional full MiSans Bold face is about 6.5 MiB.
+#define CARD_BYTES_MAX (8 * 1024 * 1024) // An optional full Noto Sans Bold face is about 6.5 MiB.
 #define CARD_ID_PREFIX "card:"
 
 static unsigned card_stage_serial;
@@ -116,7 +116,7 @@ static char card_ids[CARD_LIST_MAX][6 + CARD_NAME_MAX];  // "card:<name>"
 static char card_labels[CARD_LIST_MAX][CARD_NAME_MAX];   // the same, without the extension
 static int card_count;
 
-// The scripts MiSans has no letters for, one face each, chained behind the
+// The scripts Noto Sans has no letters for, one face each, chained behind the
 // main face so they only answer for what it lacks. The bold file is optional:
 // the regular one stands in at the bold sizes when it is not there.
 typedef struct {
@@ -131,14 +131,14 @@ typedef struct {
 	bool used;
 } script_face_t;
 
-// MiSans Arabic sits lower than MiSans. Its tails, and the dots under them,
+// Noto Sans Arabic sits lower than Noto Sans. Its tails, and the dots under them,
 // reach 0.39 em below the baseline, where a line here has room for 0.28 (the
 // main face's descent), and a label cuts off whatever passes its bottom edge:
 // the two dots of a final ya were not drawn at all. Raised by this much, the
 // deepest of the common letters ends where the line does.
 #define ARABIC_RAISE 105
 
-// Rodin, for Japanese. Chained right behind the main face and silent unless
+// Noto Sans CJK JP, for Japanese. Chained right behind the main face and silent unless
 // the interface is in Japanese; see japanese_ui below.
 static script_face_t japanese = {"Japanese", FACE_FILES("japanese"), FACE_FILES("japanese-bold"), 0, NULL, NULL,
 		false};
@@ -292,11 +292,11 @@ typedef struct {
 	char id[6 + CARD_NAME_MAX]; // what [ui] font stores
 	const char *regular_file;   // as first_present() found it
 	const char *bold_file;      // its bold companion, or NULL
-	const char *fallback_regular; // MiSans behind it, when the face is not MiSans itself
+	const char *fallback_regular; // Noto Sans behind it, when the face is not Noto Sans itself
 	const char *fallback_bold;
 	char card_copy[64 + CARD_NAME_MAX]; // the tmpfs copy, when the face came off the card
-	char card_bold_copy[64 + CARD_NAME_MAX]; // optional MiSans Bold staged from the card
-	bool misans_tail; // MiSans has to close every chain
+	char card_bold_copy[64 + CARD_NAME_MAX]; // optional Noto Sans Bold staged from the card
+	bool misans_tail; // Noto Sans has to close every chain
 } face_t;
 
 // Card faces point into their own staging buffers. Rebind those pointers when
@@ -425,7 +425,7 @@ static bool card_font_stage(const char *name, char *out, size_t out_size) {
 	return true;
 }
 
-// The original MiSans Bold is optional on the card. Firmware copies always
+// The original Noto Sans Bold is optional on the card. Firmware copies always
 // win; otherwise stage the card copy into tmpfs before FreeType opens it, for
 // the same removable-media safety as a user-selected font.
 static const char *misans_bold_file(face_t *face, bool stage) {
@@ -489,8 +489,8 @@ static bool face_resolve(const char *id, face_t *out, bool stage) {
 		out->regular_file = regular;
 		out->bold_file = faces[i].bold_files ? misans_bold_file(out, stage) : NULL;
 		if (i != 0) {
-			// Behind the chosen family: MiSans, for the letters it has and
-			// this one has not. The default face is MiSans, so it needs no
+			// Behind the chosen family: Noto Sans, for the letters it has and
+			// this one has not. The default face is Noto Sans, so it needs no
 			// second copy of itself.
 			out->fallback_regular = first_present(FONT_DEFAULT_FILES);
 			out->fallback_bold = misans_bold_file(out, stage);
@@ -643,12 +643,13 @@ static bool raised_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, ui
 }
 
 // With the interface in Japanese, kana, kanji and the CJK punctuation and
-// full-width forms are drawn from Rodin rather than MiSans, whose kanji are
-// the Chinese shapes. The main face then passes on those letters, Rodin
+// full-width forms are drawn from Noto Sans CJK JP rather than Noto Sans, whose kanji are
+// the Chinese shapes. The main face then passes on those letters, Noto Sans CJK JP
 // answers them, and a copy of the main face at the end of the chain covers the
-// kanji Rodin does not have. In any other language Rodin passes on everything
+// kanji Noto Sans CJK JP does not have. In any other language Noto Sans CJK JP passes on everything
 // and the chain behaves as if it were not there.
 static bool japanese_ui;
+static bool korean_ui;
 
 static bool is_cjk(uint32_t letter) {
 	return (letter >= 0x3000 && letter <= 0x33FF) || // punctuation, kana, enclosed and compatibility forms
@@ -667,7 +668,9 @@ static bool main_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint
 
 static bool japanese_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t letter,
 							   uint32_t letter_next) {
-	if (!japanese_ui) {
+	// Japanese UI draws all CJK from Noto Sans CJK JP. Other languages use it
+	// as the CJK fallback too (Korean UI defers to the Korean CJK face).
+	if (korean_ui) {
 		return false;
 	}
 	return freetype_glyph_dsc(font, dsc, letter, letter_next);
@@ -768,10 +771,10 @@ static bool open_chain(const ui_font_t *ui, int size, font_set_t *set, size_t in
 		}
 	}
 
-	// A family other than MiSans carries only the letters it carries: keep
-	// MiSans at the end of the chain for everything else -- the Cyrillic, the
+	// A family other than Noto Sans carries only the letters it carries: keep
+	// Noto Sans at the end of the chain for everything else -- the Cyrillic, the
 	// Hangul, the kanji, the symbols -- so the whole interface still draws.
-	// Bold labels try MiSans Bold first, then regular MiSans as a final
+	// Bold labels try Noto Sans Bold first, then regular Noto Sans as a final
 	// safety net for any remaining glyphs.
 	if (building->fallback_regular) {
 		const char *fallback_path =
@@ -790,8 +793,8 @@ static bool open_chain(const ui_font_t *ui, int size, font_set_t *set, size_t in
 		}
 	}
 
-	// In the MiSans-first builds, the main face again answers anything Rodin
-	// lacks for Japanese. The MiSans tail above does that for every other
+	// In the Noto Sans-first builds, the main face again answers anything Noto Sans CJK JP
+	// lacks for Japanese. The Noto Sans tail above does that for every other
 	// face, and is already in the chain by this point.
 	if (rodin && !building->misans_tail) {
 		lv_font_t *again = NULL;
@@ -1164,7 +1167,7 @@ bool fonts_init(void) {
 
 	const char *stored_font = config_get("ui", "font", FACE_DEFAULT_ID);
 	// Roboto and Roboto Mono are no longer carried: a device that had one of
-	// them selected comes up on MiSans, the face behind them, rather than
+	// them selected comes up on Noto Sans, the face behind them, rather than
 	// logging a failed choice it can never honour again.
 	const char *chosen = (strcmp(stored_font, "roboto") == 0 || strcmp(stored_font, "roboto_mono") == 0)
 			? FACE_DEFAULT_ID
@@ -1207,10 +1210,12 @@ bool fonts_init(void) {
 
 void fonts_set_language(const char *name) {
 	bool japanese_now = name && strcmp(name, FONTS_JAPANESE_LANGUAGE) == 0;
-	if (japanese_now == japanese_ui) {
+	bool korean_now = name && strcmp(name, "Korean") == 0;
+	if (japanese_now == japanese_ui && korean_now == korean_ui) {
 		return;
 	}
 	japanese_ui = japanese_now;
+	korean_ui = korean_now;
 
 	// The kanji and kana already on screen change face: every label is
 	// measured again.

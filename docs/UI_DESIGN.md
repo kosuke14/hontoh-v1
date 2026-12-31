@@ -5,6 +5,9 @@ design language adapted to the **240×320** TempoTec V1 touch panel. The goal is
 a calm, tonal, high-contrast UI that remains comfortable on a small screen
 rather than copying a phone layout literally.
 
+- **Noto Sans typography.** UI text uses Noto Sans (Latin/Greek/Cyrillic); CJK
+  text uses Noto Sans CJK JP/KR subsets. MiSans is no longer included.
+
 Reference guidelines:
 
 - Material Design 3 — https://m3.material.io/
@@ -42,12 +45,15 @@ Reference guidelines:
   page slides use emphasized decelerate easing and a 300 ms travel time.
   Motion helpers (`theme_motion_emphasized`, `theme_motion_standard`) and
   shape/spacing/state tokens (`src/gui/shell/md3.h`) are shared across pages.
-- **Control centre transparency.** The quick panel sheet is a slightly
-  translucent tonal pane (`LV_OPA_80`) with `LV_OPA_90` cards and a hairline
-  outline, so the page beneath shows faintly while controls stay legible.
+- **Control centre transparency.** The quick panel background is a dark
+  semi-transparent tonal scrim (`LV_OPA_70`) over the live page, with darker
+  `LV_OPA_90` cards so the page behind shows faintly without washing out
+  contrast.
 - **Hontoh logo.** The mark is a large rounded H with `RE` and `AL` stacked in
-  its gap, rendered from Google Sans Flex with distinct weight/width/roundness
-  axes (`tools/make_logo.py`). It appears in the README banner, boot images,
+  its gap, rendered flat from Google Sans Flex in a single Material purple colour (no
+gradients, no cell backgrounds): H has moderate weight/roundness and RE/AL are
+rotated 90° clockwise inside two transparent manuscript cells filling the
+upper and lower counters (`tools/make_logo.py`). It appears in the README banner, boot images,
   home header and About/version page. Slogan: `Pure <model>, be light.` where
   `<model>` comes from `bp_board_short()` (`V1` on TempoTec V1, `R1` on HiBy
   R1; abbreviation rules are in `docs/PORTING.md`).

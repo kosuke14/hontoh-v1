@@ -219,7 +219,7 @@ static void text_size_cb(lv_event_t *e) {
 // Settings -> Appearance -> Font
 //
 // The face the whole interface is drawn with, as a row of pills: the families
-// in this firmware first (MiSans, and the others its fonts directory carries),
+// in this firmware first (Noto Sans, and the others its fonts directory carries),
 // then whatever the user has put in the Fonts folder on the card. See fonts.c
 // for what a choice means and what it costs.
 //

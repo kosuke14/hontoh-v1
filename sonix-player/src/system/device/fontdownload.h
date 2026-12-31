@@ -7,7 +7,7 @@
 // fonts are retained; the downloader never replaces one.
 bool fontdownload_present(const char *sd_root);
 
-// Fetches the optional MiSans bold face over verified HTTPS and installs it
+// Fetches the optional Noto Sans Bold face over verified HTTPS and installs it
 // atomically in <sd_root>/Fonts/bold.otf. Intended for a background worker;
 // this function blocks.
 bool fontdownload_install(const char *sd_root);

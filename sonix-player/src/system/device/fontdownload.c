@@ -10,10 +10,10 @@
 #include "src/system/core/sha256.h"
 #include "src/system/net/http.h"
 
-#define FONT_URL_MAIN "https://raw.githubusercontent.com/mr-f0xx/sonix-player-tempotec-v1/main/sonix-packer/downloadable/V1/bold.otf"
-#define FONT_URL_BUILD "https://github.com/mr-f0xx/sonix-player-tempotec-v1/raw/refs/heads/arena/98249344-sonix-player-tempotec-v1/sonix-packer/downloadable/V1/bold.otf"
-#define FONT_BYTES 6573740u
-#define FONT_SHA256 "bff025b049c83d614fdabfbee0e4c2e4569ff9956745e669a45da1b7a4ea09a8"
+#define FONT_URL_MAIN "https://raw.githubusercontent.com/kosuke14/hontoh-v1/main/sonix-packer/downloadable/V1/bold.otf"
+#define FONT_URL_BUILD "https://github.com/kosuke14/hontoh-v1/raw/refs/heads/main/sonix-packer/downloadable/V1/bold.otf"
+#define FONT_BYTES 631484u
+#define FONT_SHA256 "1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913"
 #define FONT_READ_SIZE 16384
 
 static bool make_paths(const char *root, char *dir, size_t dir_size, char *target, size_t target_size, char *part,

@@ -108,6 +108,10 @@ ICONS = [
     ("pause.svg", "pause_large", 48),
     ("skip-back.svg", "skip_back_large", 42),
     ("skip-forward.svg", "skip_forward_large", 42),
+    # Apple Music: beamed sixteenth notes, used on the Apple Music page,
+    # its Home tab and the Streaming list row.
+    ("applemusic.svg", "applemusic", 40),
+    ("applemusic.svg", "applemusic_tab", 26),
     ("music-note.svg", "music_note", 128),
     # Placeholders that swap in for the music note in the same box: a radio
     # station, an AirPlay sender and a DLNA renderer are not tracks.

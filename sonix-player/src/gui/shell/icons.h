@@ -47,6 +47,8 @@ extern lv_image_dsc_t icon_play_large;
 extern lv_image_dsc_t icon_pause_large;
 extern lv_image_dsc_t icon_skip_back_large;
 extern lv_image_dsc_t icon_skip_forward_large;
+extern lv_image_dsc_t icon_applemusic;
+extern lv_image_dsc_t icon_applemusic_tab;
 extern lv_image_dsc_t icon_music_note;
 extern lv_image_dsc_t icon_radio_player;
 extern lv_image_dsc_t icon_airplay_page;

@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kosuke14/hontoh-v1/releases/latest"><img src="https://img.shields.io/github/v/release/kosuke14/hontoh-v1?include_prereleases&amp;style=for-the-badge&amp;label=release&amp;labelColor=11141d&amp;color=3584e4" alt="Latest Hontoh release"></a>
-  <a href="https://github.com/kosuke14/hontoh-v1/commits/main"><img src="https://img.shields.io/github/last-commit/kosuke14/hontoh-v1?style=for-the-badge&amp;label=last%20commit&amp;labelColor=11141d&amp;color=9cc4ff" alt="Last commit"></a>
+  <a href="https://github.com/kosuke14/hontoh-v1/releases/latest"><img src="https://img.shields.io/github/v/release/kosuke14/hontoh-v1?include_prereleases&amp;style=for-the-badge&amp;label=release&amp;labelColor=11141d&amp;color=9a82db" alt="Latest Hontoh release"></a>
+  <a href="https://github.com/kosuke14/hontoh-v1/commits/main"><img src="https://img.shields.io/github/last-commit/kosuke14/hontoh-v1?style=for-the-badge&amp;label=last%20commit&amp;labelColor=11141d&amp;color=d0bcff" alt="Last commit"></a>
   <a href="https://github.com/kosuke14/hontoh-v1/blob/main/LICENSE"><img src="https://img.shields.io/github/license/kosuke14/hontoh-v1?style=for-the-badge&amp;label=license&amp;labelColor=11141d&amp;color=8bd5ca" alt="License"></a>
   <a href="https://github.com/kosuke14/hontoh-v1/stargazers"><img src="https://img.shields.io/github/stars/kosuke14/hontoh-v1?style=for-the-badge&amp;label=stars&amp;labelColor=11141d&amp;color=f9c74f" alt="GitHub stars"></a>
   <a href="https://github.com/kosuke14/hontoh-v1/issues"><img src="https://img.shields.io/github/issues/kosuke14/hontoh-v1?style=for-the-badge&amp;label=issues&amp;labelColor=11141d&amp;color=ee99a0" alt="Open issues"></a>
-  <img src="https://img.shields.io/badge/kernel-%C2%B5ITRON%204.0-3584e4?style=for-the-badge&amp;labelColor=11141d" alt="µITRON 4.0 kernel">
+  <img src="https://img.shields.io/badge/kernel-%C2%B5ITRON%204.0-6750a4?style=for-the-badge&amp;labelColor=11141d" alt="µITRON 4.0 kernel">
 </p>
 
 # Hontoh
@@ -22,7 +22,7 @@ the V1's 240×320 touchscreen.
 
 <p align="center">
   <a href="https://github.com/kosuke14/hontoh-v1/releases"><strong>Releases</strong></a> ·
-  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.0.3-hontoh"><strong>Download v1.upt</strong></a> ·
+  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.0.4-hontoh"><strong>Download v1.upt</strong></a> ·
   <a href="docs/HONTOH_KERNEL.md"><strong>Kernel</strong></a> ·
   <a href="docs/UI_DESIGN.md"><strong>UI design</strong></a> ·
   <a href="https://github.com/kosuke14/hontoh-v1/issues"><strong>Issues</strong></a>
@@ -43,7 +43,7 @@ the V1's 240×320 touchscreen.
   tonal palettes, tonal surfaces, rounded-rectangle shapes, tonal navigation
   indicators, chips, state layers, a translucent control centre, a softer ripple
   and emphasized page motion, adapted for 40–44 px touch targets on the small
-  panel. The Hontoh logo is rendered from Google Sans Flex.
+  panel. The flat two-tone-free Hontoh logo is rendered from Google Sans Flex (H and REAL in one Material purple, no gradients or cell backgrounds).
 - **Your settings survive the move.** Hontoh imports settings from current
   SonixOS and from the stock TempoTec firmware automatically on first boot.
 - **Everything from the SonixOS fork.** Local playback, Tidal, Qobuz, SoundCloud,

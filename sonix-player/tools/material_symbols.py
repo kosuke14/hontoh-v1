@@ -39,9 +39,6 @@ SVG_MAP = {
     "audio-waveform.svg": "graphic_eq",
     "autoeq-update.svg": "tune",
     "badapple.svg": "movie",
-    "battery-charging-body.svg": "battery_charging_full",
-    "battery-charging-bolt.svg": ("bolt", "fill1"),
-    "battery.svg": "battery_full",
     "bird.svg": "flutter_dash",
     "bluetooth-connecting.svg": "bluetooth_searching",
     "bluetooth-receiver.svg": "settings_input_antenna",
@@ -240,6 +237,7 @@ KEEP_FILES = {
     "airpods-chargingcase-fill.svg", "airpods-chargingcase-wireless-fill.svg",
     "airpods-gen3-chargingcase-wireless-fill.svg", "airpods-gen4-chargingcase-wireless-fill.svg",
     "airpods-pro-chargingcase-wireless-fill.svg",
+    "battery.svg", "battery-charging-body.svg", "battery-charging-bolt.svg",
     "tidal-mark.svg", "qobuz-mark.svg",
     "cd-quality.svg", "lossy-quality.svg", "hifi-quality.svg", "dsd-quality.svg",
 }
