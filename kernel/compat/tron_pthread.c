@@ -14,8 +14,10 @@
 #include "tron/tron.h"
 
 #include <limits.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -651,7 +653,6 @@ int tron_pthread_setschedparam(pthread_t thread, int policy, const struct sched_
 	/* Translate the BSP scheduling request into a Hontoh task priority.
 	 * SCHED_IDLE maps to the lowest application priority; SCHED_RR/FIFO map
 	 * higher according to sched_priority (1..31). */
-	if (thread->tskid <= 0) return 0;
 	PRI pri = 20;
 	if (policy == SCHED_IDLE) {
 		pri = 40;
@@ -663,11 +664,40 @@ int tron_pthread_setschedparam(pthread_t thread, int policy, const struct sched_
 	} else if (policy == SCHED_OTHER) {
 		pri = 20;
 	}
-	tk_chg_pri(thread->tskid, pri);
+	if (thread->tskid > 0) tk_chg_pri(thread->tskid, pri);
+
+	/* The native V1 port runs each µITRON task on a Linux BSP thread, so the
+	 * priority has to reach that thread as well. Without this, SCHED_IDLE
+	 * background work and SCHED_RR playback both stayed CFS nice 0 and fought
+	 * the interface on the single core (streaming made the UI sluggish).
+	 * Apply the requested policy to this OS thread; callers in the player
+	 * always schedule pthread_self(), and a failure is reported just as
+	 * glibc pthread_setschedparam would so the existing nice fallbacks run. */
+	if (thread == self_handle()) {
+		struct sched_param kp;
+		memset(&kp, 0, sizeof(kp));
+		if (policy == SCHED_RR || policy == SCHED_FIFO) {
+			kp.sched_priority = param ? param->sched_priority : 1;
+			if (kp.sched_priority < 1) kp.sched_priority = 1;
+			if (kp.sched_priority > 99) kp.sched_priority = 99;
+		}
+		if (sched_setscheduler(0, policy, &kp) != 0) {
+			int err = errno;
+			if (policy == SCHED_IDLE) setpriority(PRIO_PROCESS, 0, 19);
+			return err ? err : EPERM;
+		}
+	}
 	return 0;
 }
 int tron_pthread_getschedparam(pthread_t thread, int *policy, struct sched_param *param) {
-	(void)thread;
+	if (thread == self_handle()) {
+		int pol = sched_getscheduler(0);
+		if (pol >= 0) {
+			if (policy) *policy = pol;
+			if (param) (void)sched_getparam(0, param);
+			return 0;
+		}
+	}
 	if (policy) *policy = SCHED_OTHER;
 	if (param) param->sched_priority = 0;
 	return 0;

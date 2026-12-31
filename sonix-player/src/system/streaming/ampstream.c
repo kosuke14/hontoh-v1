@@ -2479,8 +2479,7 @@ static bool amp_flush_visible(amp_source_t *st, char *error, size_t error_size) 
 	if (st->slot_index >= 0 && st->slot_index < 2) {
 		uint64_t frame = amp_ticks_to_frames(&st->init, st->written_ticks);
 		pthread_mutex_lock(&info_lock);
-		if (slot_source_token[st->slot_index] == st->source_token &&
-			(slot_seek_points[st->slot_index] != NULL || st->index_seen > 0)) {
+		if (slot_source_token[st->slot_index] == st->source_token) {
 			slot_produced_frame[st->slot_index] = frame;
 		}
 		pthread_mutex_unlock(&info_lock);
@@ -3975,6 +3974,16 @@ static bool ampstream_file_sync_epoch(ampstream_file_t *file) {
 	return true;
 }
 
+uint64_t ampstream_file_base_frame(const ampstream_file_t *file) {
+	if (!file || file->slot < 0 || file->slot >= 2) {
+		return 0;
+	}
+	pthread_mutex_lock(&info_lock);
+	uint64_t base = slot_base_frame[file->slot];
+	pthread_mutex_unlock(&info_lock);
+	return base;
+}
+
 bool ampstream_file_seek_hint(ampstream_file_t *file, uint64_t frame, ampstream_seek_point_t *out) {
 	if (!file || !out || file->slot < 0 || file->slot >= 2) {
 		return false;
@@ -3983,6 +3992,7 @@ bool ampstream_file_seek_hint(ampstream_file_t *file, uint64_t frame, ampstream_
 	bool found = false;
 	ampstream_seek_point_t best = {0, 0};
 	pthread_mutex_lock(&info_lock);
+	uint64_t base = slot_base_frame[file->slot];
 	int count = slot_seek_count[file->slot];
 	amp_seek_point_t *points = slot_seek_points[file->slot];
 	if (points && count > 0) {
@@ -3996,10 +4006,18 @@ bool ampstream_file_seek_hint(ampstream_file_t *file, uint64_t frame, ampstream_
 			found = true;
 		}
 		if (!found) {
-			best.frame = points[0].frame;
-			best.offset = points[0].offset;
+			// Before the first checkpoint: the file's payload zero is the
+			// safest point to start decoding from.
+			best.frame = base;
+			best.offset = 0;
 			found = true;
 		}
+	} else if (base <= frame) {
+		// No checkpoint has been emitted yet (immediately after a segment
+		// jump). Offset 0 in the rewritten file is base_frame, not frame 0.
+		best.frame = base;
+		best.offset = 0;
+		found = true;
 	}
 	pthread_mutex_unlock(&info_lock);
 	if (found) {

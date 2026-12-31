@@ -99,6 +99,10 @@ typedef struct {
 	long offset;
 } ampstream_seek_point_t;
 uint64_t ampstream_file_produced_frames(const ampstream_file_t *file);
+// Frame number of payload offset 0 in the current local file. Zero at track
+// start; after an HLS jump the file has been rewritten from that segment's
+// base frame, so checkpoint fallbacks must use this instead of frame 0.
+uint64_t ampstream_file_base_frame(const ampstream_file_t *file);
 bool ampstream_file_seek_hint(ampstream_file_t *file, uint64_t frame, ampstream_seek_point_t *out);
 long ampstream_file_tell_payload(const ampstream_file_t *file);
 bool ampstream_file_seek_payload(ampstream_file_t *file, long offset);

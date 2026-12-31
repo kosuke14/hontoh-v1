@@ -79,6 +79,12 @@ static gridpage_theme_page_t *gridpage_theme_page_for(lv_obj_t *grid);
 
 static bool transition_instant;
 static lv_obj_t *transition_overlay;
+static lv_obj_t *transition_frozen_image;
+static lv_draw_buf_t *transition_frozen_snapshot;
+static lv_obj_t *transition_frozen_screen;
+static lv_obj_t *transition_back_new_image;
+static lv_draw_buf_t *transition_back_new_snapshot;
+static lv_obj_t *transition_back_hidden_screen;
 static lv_obj_t *transition_target;
 static void (*transition_action)(void);
 static lv_area_t transition_from;
@@ -208,17 +214,89 @@ static transition_back_origin_t *transition_take_origin(lv_obj_t *current_screen
 	return NULL;
 }
 
+static void transition_frozen_release(void) {
+	lv_obj_t *image = transition_frozen_image;
+	lv_draw_buf_t *snapshot = transition_frozen_snapshot;
+	lv_obj_t *screen = transition_frozen_screen;
+	transition_frozen_image = NULL;
+	transition_frozen_snapshot = NULL;
+	transition_frozen_screen = NULL;
+	if (screen && lv_obj_is_in_widget_tree(screen)) {
+		lv_obj_remove_flag(screen, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_invalidate(screen);
+	}
+	if (image) {
+		lv_obj_delete(image);
+	}
+	if (snapshot) {
+		lv_draw_buf_destroy(snapshot);
+	}
+}
+
+// Freezes `screen` into an image on the top layer and hides the live widget
+// tree behind it, so an animation over it only draws static pixels instead of
+// re-rendering every label, icon and rounded card on each frame.
+static bool transition_freeze_screen(lv_obj_t *screen) {
+	if (!screen) {
+		return false;
+	}
+	lv_obj_update_layout(screen);
+	lv_draw_buf_t *snapshot = lv_snapshot_take(screen, LV_COLOR_FORMAT_RGB565);
+	if (!snapshot) {
+		return false;
+	}
+	lv_obj_t *image = lv_image_create(lv_layer_top());
+	if (!image) {
+		lv_draw_buf_destroy(snapshot);
+		return false;
+	}
+	lv_image_set_src(image, snapshot);
+	lv_obj_set_pos(image, 0, 0);
+	lv_obj_set_ignore_layout(image, true);
+	lv_obj_set_scrollable(image, false);
+	lv_obj_set_clickable(image, false);
+	lv_obj_set_style_opa(image, LV_OPA_COVER, 0);
+	transition_frozen_image = image;
+	transition_frozen_snapshot = snapshot;
+	transition_frozen_screen = screen;
+	lv_obj_add_flag(screen, LV_OBJ_FLAG_HIDDEN);
+	return true;
+}
+
+static void transition_back_release(void) {
+	lv_obj_t *overlay = transition_overlay;
+	lv_obj_t *new_image = transition_back_new_image;
+	lv_draw_buf_t *new_snapshot = transition_back_new_snapshot;
+	lv_obj_t *hidden = transition_back_hidden_screen;
+	transition_overlay = NULL;
+	transition_back_new_image = NULL;
+	transition_back_new_snapshot = NULL;
+	transition_back_hidden_screen = NULL;
+	lv_draw_buf_t *snapshot = overlay ? lv_obj_get_user_data(overlay) : NULL;
+	if (hidden && lv_obj_is_in_widget_tree(hidden)) {
+		lv_obj_remove_flag(hidden, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_invalidate(hidden);
+	}
+	if (overlay) {
+		lv_obj_delete(overlay);
+	}
+	if (new_image) {
+		lv_obj_delete(new_image);
+	}
+	if (snapshot) {
+		lv_draw_buf_destroy(snapshot);
+	}
+	if (new_snapshot) {
+		lv_draw_buf_destroy(new_snapshot);
+	}
+}
+
 static void transition_back_finish_done_cb(lv_anim_t *a) {
 	lv_obj_t *overlay = (lv_obj_t *)a->var;
 	if (overlay != transition_overlay) {
 		return;
 	}
-	lv_draw_buf_t *snapshot = lv_obj_get_user_data(overlay);
-	transition_overlay = NULL;
-	lv_obj_delete(overlay);
-	if (snapshot) {
-		lv_draw_buf_destroy(snapshot);
-	}
+	transition_back_release();
 }
 
 static void transition_destroy(void) {
@@ -229,6 +307,7 @@ static void transition_destroy(void) {
 	if (overlay) {
 		lv_obj_delete(overlay);
 	}
+	transition_frozen_release();
 }
 
 static void transition_fade_done_cb(lv_anim_t *a) {
@@ -236,6 +315,7 @@ static void transition_fade_done_cb(lv_anim_t *a) {
 	if (overlay == transition_overlay) {
 		transition_overlay = NULL;
 		lv_obj_delete(overlay);
+		transition_frozen_release();
 	}
 }
 
@@ -267,7 +347,11 @@ static void transition_expand_done_cb(lv_anim_t *a) {
 		transition_destroy();
 		return;
 	}
-	transition_remember(old_screen, lv_screen_active());
+	// The old page is no longer on screen: release its frozen image before
+	// freezing the destination for the fade underneath the full-size card.
+	transition_frozen_release();
+	lv_obj_t *new_screen = lv_screen_active();
+	transition_remember(old_screen, new_screen);
 
 	lv_display_t *disp = lv_display_get_default();
 	int32_t screen_w = disp ? lv_display_get_horizontal_resolution(disp) : lv_obj_get_width(old_screen);
@@ -279,7 +363,11 @@ static void transition_expand_done_cb(lv_anim_t *a) {
 	lv_obj_set_style_radius(overlay, 0, 0);
 	lv_obj_set_style_bg_color(overlay, theme()->screen_bg, 0);
 	lv_obj_set_style_opa(overlay, LV_OPA_COVER, 0);
-	lv_obj_move_foreground(overlay);
+	// Freeze the destination underneath the card; if that cannot be
+	// allocated, the fade simply runs over the live page as before.
+	if (transition_freeze_screen(new_screen)) {
+		lv_obj_move_foreground(overlay);
+	}
 
 	lv_anim_t fade;
 	lv_anim_init(&fade);
@@ -368,10 +456,16 @@ static void transition_start(lv_obj_t *origin, lv_obj_t *target, void (*action)(
 	transition_target = target;
 	transition_action = action;
 
+	// Freeze the page being left so the growing card only composites a static
+	// image instead of re-drawing the old page's widgets underneath it.
+	lv_obj_t *under_screen = lv_screen_active();
+	(void)transition_freeze_screen(under_screen);
+
 	lv_obj_t *overlay = lv_obj_create(lv_layer_top());
 	if (!overlay) {
 		transition_target = NULL;
 		transition_action = NULL;
+		transition_frozen_release();
 		if (target) {
 			switch_screen(target);
 		} else {
@@ -461,6 +555,33 @@ bool gridpage_transition_back(lv_obj_t *current_screen, lv_obj_t *previous_scree
 	// transition in switcher.c sees that this return has its own cross-fade and
 	// does not stack a second snapshot on top.
 	show_previous(user);
+
+	// Freeze the previous page too and fade between two static RGB565 frames.
+	// The destination stays hidden for the fade so its widget tree is not
+	// re-rendered on every frame of the animation (previously this stuttered
+	// badly on the V1).
+	lv_obj_t *previous = lv_screen_active();
+	if (previous) {
+		lv_obj_update_layout(previous);
+		lv_draw_buf_t *new_snapshot = lv_snapshot_take(previous, LV_COLOR_FORMAT_RGB565);
+		if (new_snapshot) {
+			lv_obj_t *new_image = lv_image_create(lv_layer_top());
+			if (new_image) {
+				lv_image_set_src(new_image, new_snapshot);
+				lv_obj_set_pos(new_image, 0, 0);
+				lv_obj_set_ignore_layout(new_image, true);
+				lv_obj_set_scrollable(new_image, false);
+				lv_obj_set_clickable(new_image, false);
+				lv_obj_set_style_opa(new_image, LV_OPA_COVER, 0);
+				transition_back_new_image = new_image;
+				transition_back_new_snapshot = new_snapshot;
+				lv_obj_add_flag(previous, LV_OBJ_FLAG_HIDDEN);
+				transition_back_hidden_screen = previous;
+			} else {
+				lv_draw_buf_destroy(new_snapshot);
+			}
+		}
+	}
 	lv_obj_move_foreground(overlay);
 
 	lv_anim_t fade;

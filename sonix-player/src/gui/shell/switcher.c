@@ -690,6 +690,9 @@ static bool page_has_no_chevron(lv_obj_t *screen) {
 
 static lv_obj_t *page_transition_overlay;
 static lv_draw_buf_t *page_transition_snapshot;
+static lv_obj_t *page_transition_new_image;
+static lv_draw_buf_t *page_transition_new_snapshot;
+static lv_obj_t *page_transition_hidden_screen;
 static lv_obj_t *page_transition_new_screen;
 static int32_t page_transition_width;
 static int32_t page_transition_slide_dir;
@@ -700,6 +703,9 @@ static bool page_transition_bottom_saved;
 static void page_transition_swallow_cb(lv_event_t *e) { (void)e; }
 
 static void page_transition_fade_exec_cb(void *var, int32_t value) {
+	if (var != page_transition_overlay) {
+		return;
+	}
 	lv_obj_set_style_opa((lv_obj_t *)var, (lv_opa_t)value, 0);
 }
 
@@ -716,7 +722,9 @@ static void page_transition_slide_exec_cb(void *var, int32_t value) {
 	int32_t distance = (page_transition_width * value) / PAGE_TRANSITION_PROGRESS_MAX;
 	int32_t dir = page_transition_slide_dir;
 	lv_obj_set_x(overlay, -dir * distance);
-	if (page_transition_new_screen && lv_obj_is_in_widget_tree(page_transition_new_screen)) {
+	if (page_transition_new_image && lv_obj_is_in_widget_tree(page_transition_new_image)) {
+		lv_obj_set_x(page_transition_new_image, dir * (page_transition_width - distance));
+	} else if (page_transition_new_screen && lv_obj_is_in_widget_tree(page_transition_new_screen)) {
 		lv_obj_set_x(page_transition_new_screen, dir * (page_transition_width - distance));
 	}
 }
@@ -732,8 +740,6 @@ static void page_transition_bottom_prepare(void) {
 	page_transition_bottom_saved = true;
 	page_transition_bottom_color = lv_obj_get_style_bg_color(bottom, LV_PART_MAIN);
 	page_transition_bottom_opa = lv_obj_get_style_bg_opa(bottom, LV_PART_MAIN);
-	// Behind the moving pages there must be the page colour, not whatever the
-	// framebuffer held before; the snapshot's fade then blends into it.
 	lv_obj_set_style_bg_color(bottom, theme()->screen_bg, 0);
 	lv_obj_set_style_bg_opa(bottom, LV_OPA_COVER, 0);
 }
@@ -759,37 +765,71 @@ static void page_transition_reset_screen(void) {
 	page_transition_slide_dir = 0;
 }
 
-static void page_transition_clear(void) {
+// Releases every object and buffer a transition owns. The active destination
+// screen was hidden while its frozen frame played the animation; bring it
+// back and repaint it once the images are gone.
+static void page_transition_release(bool delete_anims) {
 	lv_obj_t *overlay = page_transition_overlay;
+	lv_obj_t *new_image = page_transition_new_image;
 	lv_draw_buf_t *snapshot = page_transition_snapshot;
+	lv_draw_buf_t *new_snapshot = page_transition_new_snapshot;
+	lv_obj_t *hidden = page_transition_hidden_screen;
 	page_transition_overlay = NULL;
+	page_transition_new_image = NULL;
 	page_transition_snapshot = NULL;
+	page_transition_new_snapshot = NULL;
+	page_transition_hidden_screen = NULL;
 	page_transition_reset_screen();
+	if (hidden && lv_obj_is_in_widget_tree(hidden)) {
+		lv_obj_remove_flag(hidden, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_invalidate(hidden);
+	}
 	if (overlay) {
-		lv_anim_delete(overlay, page_transition_slide_exec_cb);
-		lv_anim_delete(overlay, page_transition_fade_exec_cb);
+		if (delete_anims) {
+			lv_anim_delete(overlay, page_transition_slide_exec_cb);
+			lv_anim_delete(overlay, page_transition_fade_exec_cb);
+		}
 		lv_obj_delete(overlay);
+	}
+	if (new_image) {
+		lv_obj_delete(new_image);
 	}
 	if (snapshot) {
 		lv_draw_buf_destroy(snapshot);
 	}
+	if (new_snapshot) {
+		lv_draw_buf_destroy(new_snapshot);
+	}
 	page_transition_bottom_restore();
 }
+
+static void page_transition_clear(void) { page_transition_release(true); }
 
 static void page_transition_done_cb(lv_anim_t *a) {
 	lv_obj_t *overlay = (lv_obj_t *)a->var;
 	if (overlay != page_transition_overlay) {
 		return;
 	}
-	lv_draw_buf_t *snapshot = page_transition_snapshot;
-	page_transition_overlay = NULL;
-	page_transition_snapshot = NULL;
-	page_transition_reset_screen();
-	lv_obj_delete(overlay);
-	if (snapshot) {
-		lv_draw_buf_destroy(snapshot);
+	page_transition_release(false);
+}
+
+static lv_obj_t *page_transition_image(lv_draw_buf_t *snapshot, bool interactive) {
+	lv_obj_t *image = lv_image_create(lv_layer_top());
+	if (!image) {
+		return NULL;
 	}
-	page_transition_bottom_restore();
+	lv_image_set_src(image, snapshot);
+	lv_obj_set_pos(image, 0, 0);
+	lv_obj_set_ignore_layout(image, true);
+	lv_obj_set_scrollable(image, false);
+	lv_obj_set_clickable(image, interactive);
+	ripple_ignore(image);
+	if (interactive) {
+		lv_obj_add_event_cb(image, page_transition_swallow_cb, LV_EVENT_PRESSED, NULL);
+		lv_obj_add_event_cb(image, page_transition_swallow_cb, LV_EVENT_CLICKED, NULL);
+	}
+	lv_obj_set_style_opa(image, LV_OPA_COVER, 0);
+	return image;
 }
 
 static bool page_transition_allowed(void) {
@@ -799,9 +839,6 @@ static bool page_transition_allowed(void) {
 	if (gridpage_transition_active() || back_anim_running) {
 		return false;
 	}
-	// The player sheet slides over the page; a page cross-fade under or above
-	// it would fight that slide (and an overlay moved foreground could cover
-	// the sheet itself).
 	if (player_screen && lv_obj_get_parent(player_screen) == lv_layer_top() &&
 		!lv_obj_is_hidden(player_screen)) {
 		return false;
@@ -821,36 +858,23 @@ static void load_screen(lv_obj_t *target_screen) { load_screen_mode(target_scree
 static void load_screen_mode(lv_obj_t *target_screen, int direction) {
 	bool fade_only = page_transition_fade_only_pending;
 	page_transition_fade_only_pending = false;
-	// Every page keeps the status bar. The player is not a page -- it slides
-	// over the top of one -- so nothing here has to make room for it.
 	topbar_set_hidden(false);
 
 	if (back_btn) {
-		// The scan pages have their own way out (cancel / OK) and must not be
-		// left halfway through by the chevron.
 		if (page_has_no_chevron(target_screen)) {
 			lv_obj_set_hidden(back_btn, true);
 		} else {
 			lv_obj_set_hidden(back_btn, false);
 		}
-
 		place_back_btn(true);
 	}
 
-	// Re-read the folder on the way in: the card may have finished mounting
-	// (or changed) since the browser last looked at it.
 	if (target_screen == browser_screen) {
 		browser_refresh();
 	}
-
-	// Opening the scan page is the request to scan.
 	if (target_screen == libraryscan_screen) {
 		libraryscan_begin();
 	}
-
-	// A page hidden through a theme, accent or tint change carries the palette
-	// it was last walked for; this is where it catches up, one page at a time
-	// instead of all of them at the moment of the change.
 	theme_notify_screen_shown(target_screen);
 
 	lv_obj_t *current_screen = lv_screen_active();
@@ -865,47 +889,66 @@ static void load_screen_mode(lv_obj_t *target_screen, int direction) {
 			slide_dir = PAGE_TRANSITION_FADE_ONLY;
 		}
 	}
-	lv_draw_buf_t *snapshot = NULL;
-	lv_obj_t *overlay = NULL;
+
+	// Freeze the page being left before loading the destination.
+	lv_draw_buf_t *old_snapshot = NULL;
 	if (animate) {
-		snapshot = lv_snapshot_take(current_screen, LV_COLOR_FORMAT_RGB565);
-		if (snapshot) {
-			overlay = lv_image_create(lv_layer_top());
-			if (!overlay) {
-				lv_draw_buf_destroy(snapshot);
-				snapshot = NULL;
-			} else {
-				page_transition_overlay = overlay;
-				page_transition_snapshot = snapshot;
-				lv_image_set_src(overlay, snapshot);
-				lv_obj_set_pos(overlay, 0, 0);
-				lv_obj_set_ignore_layout(overlay, true);
-				lv_obj_set_scrollable(overlay, false);
-				lv_obj_set_clickable(overlay, true);
-				ripple_ignore(overlay);
-				lv_obj_add_event_cb(overlay, page_transition_swallow_cb, LV_EVENT_PRESSED, NULL);
-				lv_obj_add_event_cb(overlay, page_transition_swallow_cb, LV_EVENT_CLICKED, NULL);
-				lv_obj_set_style_opa(overlay, LV_OPA_COVER, 0);
-				lv_obj_move_foreground(overlay);
-			}
-		}
+		old_snapshot = lv_snapshot_take(current_screen, LV_COLOR_FORMAT_RGB565);
 	}
 
 	lv_screen_load(target_screen);
-	if (!overlay || page_transition_overlay != overlay) {
+
+	if (!animate || !old_snapshot) {
+		if (old_snapshot) {
+			lv_draw_buf_destroy(old_snapshot);
+		}
 		return;
 	}
+
+	// Freeze the destination too. The animation then moves two opaque RGB565
+	// frames: no widget tree, text shaping or alpha blending is redrawn per
+	// frame, which is what made page changes stutter on the single-core V1.
+	lv_obj_update_layout(target_screen);
+	lv_draw_buf_t *new_snapshot = lv_snapshot_take(target_screen, LV_COLOR_FORMAT_RGB565);
+	lv_obj_t *new_image = NULL;
+	if (new_snapshot) {
+		new_image = page_transition_image(new_snapshot, false);
+		if (!new_image) {
+			lv_draw_buf_destroy(new_snapshot);
+			new_snapshot = NULL;
+		}
+	}
+	lv_obj_t *overlay = page_transition_image(old_snapshot, true);
+	if (!overlay) {
+		if (new_image) {
+			lv_obj_delete(new_image);
+		}
+		if (new_snapshot) {
+			lv_draw_buf_destroy(new_snapshot);
+		}
+		lv_draw_buf_destroy(old_snapshot);
+		return;
+	}
+
+	page_transition_overlay = overlay;
+	page_transition_snapshot = old_snapshot;
+	page_transition_new_snapshot = new_snapshot;
+	page_transition_new_image = new_image;
+	page_transition_new_screen = target_screen;
+	page_transition_bottom_prepare();
 
 	if (slide_dir != PAGE_TRANSITION_FADE_ONLY) {
 		lv_display_t *disp = lv_display_get_default();
 		page_transition_width = disp ? lv_display_get_horizontal_resolution(disp) : 0;
 		page_transition_slide_dir = slide_dir;
-		page_transition_new_screen = target_screen;
-		page_transition_bottom_prepare();
-		// lv_screen_load() resets the screen's position, so the starting
-		// offset is applied here, before the first animation frame is drawn.
-		lv_obj_set_x(target_screen, slide_dir * page_transition_width);
+		if (new_image) {
+			// The two frozen frames cover the screen between them at every
+			// point, so the destination can stay hidden until the end.
+			lv_obj_add_flag(target_screen, LV_OBJ_FLAG_HIDDEN);
+			page_transition_hidden_screen = target_screen;
+		}
 		page_transition_slide_exec_cb(overlay, 0);
+		lv_obj_move_foreground(overlay);
 
 		lv_anim_t slide;
 		lv_anim_init(&slide);
@@ -913,23 +956,23 @@ static void load_screen_mode(lv_obj_t *target_screen, int direction) {
 		lv_anim_set_exec_cb(&slide, page_transition_slide_exec_cb);
 		lv_anim_set_values(&slide, 0, PAGE_TRANSITION_PROGRESS_MAX);
 		lv_anim_set_duration(&slide, PAGE_TRANSITION_MS);
-		// Material 3 emphasized decelerate: the page arrives quickly and
-		// settles softly over the last frames instead of stopping abruptly.
 		lv_anim_set_path_cb(&slide, lv_anim_path_ease_out);
 		lv_anim_set_completed_cb(&slide, page_transition_done_cb);
 		lv_anim_start(&slide);
-
-		lv_anim_t fade;
-		lv_anim_init(&fade);
-		lv_anim_set_var(&fade, overlay);
-		lv_anim_set_exec_cb(&fade, page_transition_fade_exec_cb);
-		lv_anim_set_values(&fade, LV_OPA_COVER, LV_OPA_TRANSP);
-		lv_anim_set_duration(&fade, PAGE_TRANSITION_MS);
-		lv_anim_set_path_cb(&fade, lv_anim_path_ease_in);
-		lv_anim_start(&fade);
 		return;
 	}
 
+	// Cross-fade: the new page is a frozen opaque frame underneath; only the
+	// old frame's opacity changes, so nothing in either page is re-laid out.
+	lv_obj_set_pos(new_image ? new_image : overlay, 0, 0);
+	lv_obj_set_x(overlay, 0);
+	lv_obj_move_foreground(overlay);
+	if (new_image) {
+		lv_obj_add_flag(target_screen, LV_OBJ_FLAG_HIDDEN);
+		page_transition_hidden_screen = target_screen;
+	} else {
+		lv_obj_move_foreground(overlay);
+	}
 	lv_anim_t fade;
 	lv_anim_init(&fade);
 	lv_anim_set_var(&fade, overlay);

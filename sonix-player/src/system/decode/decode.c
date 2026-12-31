@@ -3956,8 +3956,11 @@ static int amp_seek_alac(decoder_t *dec, uint64_t frame) {
 	uint64_t target = amp_seek_clamp(dec, frame);
 	ampstream_seek_point_t hint = {0, 0};
 	if (!ampstream_file_seek_hint(dec->amp_file, target, &hint) || hint.frame > target) {
-		hint.frame = 0;
+		hint.frame = ampstream_file_base_frame(dec->amp_file);
 		hint.offset = 0;
+		if (hint.frame > target) {
+			return 0;
+		}
 	}
 	if (!ampstream_file_seek_payload(dec->amp_file, hint.offset)) {
 		return 0;
@@ -4004,8 +4007,11 @@ static int amp_seek_adts(decoder_t *dec, uint64_t frame) {
 	uint64_t seek_at = target > runup_span ? target - runup_span : 0;
 	ampstream_seek_point_t hint = {0, 0};
 	if (!ampstream_file_seek_hint(dec->amp_file, seek_at, &hint) || hint.frame > target) {
-		hint.frame = 0;
+		hint.frame = ampstream_file_base_frame(dec->amp_file);
 		hint.offset = 0;
+		if (hint.frame > target) {
+			return 0;
+		}
 	}
 	uint64_t delta = target - hint.frame;
 	uint64_t start_delta = delta;
@@ -4074,8 +4080,11 @@ static int amp_seek_ec3(decoder_t *dec, uint64_t frame) {
 	uint64_t target = amp_seek_clamp(dec, frame);
 	ampstream_seek_point_t hint = {0, 0};
 	if (!ampstream_file_seek_hint(dec->amp_file, target, &hint) || hint.frame > target) {
-		hint.frame = 0;
+		hint.frame = ampstream_file_base_frame(dec->amp_file);
 		hint.offset = 0;
+		if (hint.frame > target) {
+			return 0;
+		}
 	}
 	if (!ampstream_file_seek_payload(dec->amp_file, hint.offset)) {
 		return 0;

@@ -113,3 +113,25 @@ accent changes repaint every adopting page automatically.
 - GAIN and L.LATENCY buttons keep equal heights; the active fill is a deeper
   Material purple with white ink, and the corner radius is reduced from 18 to
   14 px.
+
+### Smooth window transitions and µITRON scheduling (1.0.6 update)
+- Page slide/cross-fade transitions now freeze both the outgoing and incoming
+  screens into RGB565 snapshots and animate two opaque images while the live
+  destination is hidden. Per-frame widget-tree redraws, text shaping and alpha
+  blending are gone from the slide path.
+- Tile-page expand and return transitions freeze the page underneath the
+  growing card or fading snapshot as well.
+- The software circle mask cache (16) and shadow corner cache (32) are larger,
+  avoiding repeated anti-aliased mask generation for the theme's rounded cards.
+- The µITRON pthread compatibility layer now applies SCHED_IDLE / SCHED_RR /
+  SCHED_FIFO / SCHED_OTHER to the underlying Linux BSP thread as well as the
+  ITRON task priority. Background workers are idle again, the stream bridge
+  keeps nice 10, and RT/nice requests actually take effect; this removes the
+  scheduler regression that made streaming UI as heavy as the old build.
+- Calculator keypad captions are restored when the page loads, preventing the
+  language relabel walk from rewriting digit keys whose text collides with
+  short translation values.
+- Apple Music seeks: checkpoint fallback uses the post-jump base frame rather
+  than frame 0, produced-frame accounting is always updated on flush, and the
+  audio thread restarts the stream source if a jump producer dies before the
+  requested point, so large seek-bar jumps recover instead of stopping.

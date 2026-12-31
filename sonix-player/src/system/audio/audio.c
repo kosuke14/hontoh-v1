@@ -4769,6 +4769,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 				progress_current_secs = (double)target_frame / sample_rate;
 				pthread_mutex_unlock(&audio_mutex);
 
+				bool amp_restarted = false;
 				while (true) {
 					pthread_mutex_lock(&audio_mutex);
 					// Paused and paused-restore seeks are valid states: keep
@@ -4780,10 +4781,22 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 						break; // the top of the loop handles it
 					}
 					amp_pending = decoder_is_amp_file(dec) && decoder_amp_seek_pending(dec);
+					reachable = decoder_seekable_limit(dec);
 					if (!decoder_is_growing(dec) && !amp_pending) {
+						if (amp_file && reachable < target_frame && !amp_restarted &&
+							decoder_amp_seek_request(dec, target_frame) &&
+							decoder_amp_seek_pending(dec)) {
+							// The producer died or hit EOF before the jump target
+							// (a failed segment fetch). Start a fresh source at the
+							// requested segment instead of clamping to the old end
+							// and letting the track stop.
+							fprintf(stderr, "audio[%ld]: stream producer ended before the seek target; restarting source\n",
+									log_ms());
+							amp_restarted = true;
+							continue;
+						}
 						break; // finished (or died): go as far as possible
 					}
-					reachable = decoder_seekable_limit(dec);
 					if (reachable >= target_frame && !amp_pending) {
 						fprintf(stderr, "audio[%ld]: the requested point has downloaded, resuming from there\n", log_ms());
 						break;

@@ -87,6 +87,13 @@
 /* The power menu photographs the screen behind it for its blurred backdrop. */
 #define LV_USE_SNAPSHOT 1
 
+/* Software mask caches. The rounded cards, buttons and rings in the theme
+ * come in a handful of radii; a 4-entry circle cache thrashed during every
+ * animation frame and recomputed the anti-aliased quarter circle. A small
+ * shadow corner cache avoids recomputing shadows for the same style too. */
+#define LV_DRAW_SW_CIRCLE_CACHE_SIZE 16
+#define LV_DRAW_SW_SHADOW_CACHE_SIZE 32
+
 /* The search field. The keyboard under it is this player's own, built out of
  * plain buttons (src/gui/shell/keyboard.c), so lv_keyboard stays off. */
 #define LV_USE_TEXTAREA 1

@@ -199,6 +199,22 @@ static void calc_refresh_theme(void) {
 
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
+	// The language relabel walk translates labels by matching their current
+	// text against translation values. A digit key reading "7" can collide
+	// with a translation value (e.g. a month or weekday initial) and be
+	// rewritten when the language changes while this page is in the background;
+	// put the keypad captions back exactly as defined whenever the page opens.
+	for (int i = 0; i < CALC_KEYS; i++) {
+		if (!key_labels[i] || !KEYS[i].label) {
+			continue;
+		}
+		if (!lv_obj_check_type(key_labels[i], &lv_label_class)) {
+			continue;
+		}
+		if (strcmp(lv_label_get_text(key_labels[i]), KEYS[i].label) != 0) {
+			lv_label_set_text(key_labels[i], KEYS[i].label);
+		}
+	}
 	// The sum is where it was left, and the error state's words are the
 	// language's own -- which may have changed since the page was built.
 	display_refresh();
