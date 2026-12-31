@@ -18,8 +18,10 @@ PACKER = REPO / "sonix-packer" / "assets" / "V1" / "etc"
 SHOTS = REPO / "screenshots"
 
 # Google Sans Flex axes: opsz, wdth, wght, ROND, slnt
-AX_H = [144, 125, 900, 100, 0]
-AX_PAIR = [72, 70, 760, 55, 0]
+# H: less wide and much less rounded than the first mark.
+AX_H = [144, 90, 850, 28, 0]
+# REAL pairs: compact rounded manuscript-paper hand.
+AX_PAIR = [72, 86, 760, 48, 0]
 
 DARK_H = ((0x7F, 0xB0, 0xFF), (0x2F, 0x6F, 0xD6))
 DARK_P = ((0xE8, 0xDC, 0xFF), (0xB8, 0x9C, 0xFF))
@@ -72,26 +74,65 @@ def make_logo(size, dark):
     ht, hb = DARK_H if dark else LIGHT_H
     pt, pb = DARK_P if dark else LIGHT_P
 
-    # Big H across most of the canvas. The letters RE/AL sit in the upper and
-    # lower counters between its stems, framed by the crossbar.
-    h_mask = glyph_mask("H", AX_H, int(S * 0.84), int(S * 0.88))
+    # Big H across most of the canvas: narrower width and much smaller
+    # corner roundness than the initial logo.
+    h_mask = glyph_mask("H", AX_H, int(S * 0.74), int(S * 0.88))
     hx = (S - h_mask.width) // 2
     hy = (S - h_mask.height) // 2
     paste_mask(canvas, h_mask, ht, hb, (hx, hy, h_mask.width, h_mask.height))
 
-    gap_w = int(h_mask.width * 0.44)
-    pair_h = int(h_mask.height * 0.34)
-    re = glyph_mask("RE", AX_PAIR, gap_w, pair_h)
-    al = glyph_mask("AL", AX_PAIR, gap_w, pair_h)
-    cx = S // 2
-    # upper counter center ~ 25% of H height, lower ~ 75%
-    def place(mask, cy):
-        paste_mask(canvas, mask, pt, pb,
-                   (cx - mask.width // 2, cy - mask.height // 2, mask.width, mask.height))
-    place(re, hy + int(h_mask.height * 0.235))
-    place(al, hy + int(h_mask.height * 0.765))
-    return canvas.resize((size, size), Image.LANCZOS)
+    # Measure the upper counter gap between H's stems to size the manuscript
+    # cells so REAL fits cleanly inside H.
+    hw, hh = h_mask.size
+    occ = []
+    for x in range(hw):
+        m = 0
+        for y in range(int(hh * 0.15), int(hh * 0.30)):
+            v = h_mask.getpixel((x, y))
+            if v > m:
+                m = v
+        occ.append(m)
+    cx = hw // 2
+    left = cx
+    while left > 0 and occ[left - 1] < 16:
+        left -= 1
+    right = cx
+    while right < hw - 1 and occ[right + 1] < 16:
+        right += 1
+    gap_w = max(4, right - left)
+    cell = min(int(gap_w * 0.86), int(hh * 0.33))
+    cell_gap = int(hh * 0.035)
+    total = cell * 2 + cell_gap
+    top = hy + (hh - total) // 2
 
+    # Vertical Japanese manuscript style: two pairs (RE then AL), each pair
+    # rotated 90 degrees clockwise inside its own square cell (masu), stacked
+    # top to bottom in the gap of H.
+    for text, cy_top in (("RE", top), ("AL", top + cell + cell_gap)):
+        pair = glyph_mask(text, AX_PAIR, int(cell * 0.84), int(cell * 0.84))
+        rotated = pair.rotate(-90, expand=True, resample=Image.BICUBIC)
+        # fit the rotated pair inside the cell with breathing room
+        max_w = int(cell * 0.82)
+        max_h = int(cell * 0.82)
+        sc = min(max_w / rotated.width, max_h / rotated.height)
+        rw = max(1, int(rotated.width * sc))
+        rh = max(1, int(rotated.height * sc))
+        rotated = rotated.resize((rw, rh), Image.LANCZOS)
+        cell_cx = S // 2
+        cell_cy = cy_top + cell // 2
+        # masu square frame (slightly rounded corners)
+        frame = Image.new("RGBA", (cell, cell), (0, 0, 0, 0))
+        fd = ImageDraw.Draw(frame)
+        thick = max(2, int(S * 0.005))
+        rad = max(3, int(cell * 0.08))
+        cell_bg = (0x10, 0x14, 0x20, 255) if dark else (0xFA, 0xF8, 0xFF, 255)
+        fd.rounded_rectangle((0, 0, cell - 1, cell - 1), radius=rad,
+                             fill=cell_bg, outline=pt + (220,), width=thick)
+        canvas.alpha_composite(frame, (cell_cx - cell // 2, cell_cy - cell // 2))
+        # pair glyphs rotated 90° clockwise
+        paste_mask(canvas, rotated, pt, pb,
+                   (cell_cx - rw // 2, cell_cy - rh // 2, rw, rh))
+    return canvas.resize((size, size), Image.LANCZOS)
 
 def boot_image(variant):
     W, H = 240, 320
@@ -150,7 +191,7 @@ def main():
         # and the Hontoh headline text, using marker comments if present.
         import re
         s = re.sub(r'<!-- LOGO:START -->.*?<!-- LOGO:END -->',
-                   f'<!-- LOGO:START -->\n  <image x="78" y="84" width="132" height="132" href="data:image/png;base64,{b64}"/>\n  <!-- LOGO:END -->',
+                   f'<!-- LOGO:START -->\n  <image x="62" y="78" width="176" height="176" href="data:image/png;base64,{b64}"/>\n  <!-- LOGO:END -->',
                    s, flags=re.S)
         banner.write_text(s)
     print("wrote Hontoh logo, boot images, banner logo")
