@@ -545,6 +545,12 @@ static void auto_notices_cb(lv_event_t *e) {
 	ota_auto_set_enabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+static void prefer_prerelease_cb(lv_event_t *e) {
+	config_set_bool("system", "ota_prefer_prerelease",
+					lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+	config_save();
+}
+
 static void systempage_loaded_cb(lv_event_t *e) {
 	(void)e;
 	sync_devoptions_switch();
@@ -577,6 +583,15 @@ void systempage_init(gui_config_t *cfg) {
 	settingsrow_toggle(container, "system_update_auto_notices", &auto_notices_switch, auto_notices_cb);
 	if (ota_auto_enabled()) {
 		lv_obj_add_state(auto_notices_switch, LV_STATE_CHECKED);
+	}
+
+	// Firmware updates over the internet: prefer pre-releases when the user
+	// opts in (useful while Hontoh is still in pre-release).
+	lv_obj_t *prefer_pre_switch = NULL;
+	settingsrow_toggle(container, "system_update_prefer_prerelease", &prefer_pre_switch,
+					   prefer_prerelease_cb);
+	if (config_get_bool("system", "ota_prefer_prerelease", false)) {
+		lv_obj_add_state(prefer_pre_switch, LV_STATE_CHECKED);
 	}
 
 	// Developer mode: shows or hides Developer options in the Settings list.

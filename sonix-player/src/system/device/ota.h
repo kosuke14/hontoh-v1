@@ -11,10 +11,13 @@
 // The repository is "ota-repo" in system-info.json, "owner/name";
 // Jepl4r/sonix-player when the file does not say.
 //
-// A release counts when it is neither a draft nor a pre-release, its tag reads
-// as a version above OS_version in system-info.json ("1.0.2", "v1.0.2"), and
-// one of its assets is named "<update_stem>.upt" in any case. The highest such
-// tag wins.
+// A release counts when it is not a draft, its tag reads as a version above
+// OS_version in system-info.json ("1.0.2", "v1.0.2", "Hontoh 1.0.2" and
+// "v1.0.2-hontoh" are all understood), and one of its assets is named
+// "<update_stem>.upt" in any case. By default pre-releases are ignored; with
+// [system] ota_prefer_prerelease = 1 ("Prefer pre-releases" in Settings ->
+// System) they are included and win ties against the same stable version. The
+// highest version wins.
 //
 // Both steps run on a worker thread, one at a time. The interface polls
 // ota_state() and the rest; nothing here calls back into it.

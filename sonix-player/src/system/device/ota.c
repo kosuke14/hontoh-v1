@@ -10,6 +10,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "src/system/core/config.h"
 #include "src/system/core/json.h"
 #include "src/system/core/sha256.h"
 #include "src/system/core/utils.h"
@@ -146,8 +147,13 @@ const char *ota_installed_version(void) { return sysinfo_os_version(); }
 // anything after the numbers ignored. False when there is no number at all.
 static bool parse_version(const char *text, long out[VERSION_PARTS]) {
 	memset(out, 0, sizeof(long) * VERSION_PARTS);
+	if (!text) {
+		return false;
+	}
+	// Accept a product-name prefix too ("Hontoh 1.0.1", "TempoTec V1 1.2"),
+	// as well as the bare "1.0.2" and "v1.0.2" release-tag forms.
 	const char *p = text;
-	if (*p == 'v' || *p == 'V') {
+	while (*p && !isdigit((unsigned char)*p)) {
 		p++;
 	}
 	if (!isdigit((unsigned char)*p)) {
@@ -206,14 +212,25 @@ static ota_result_t pick_release(const json_doc_t *doc) {
 		memset(installed, 0, sizeof(installed));
 	}
 
+	// "Prefer pre-releases": when enabled, pre-releases are considered as
+	// update candidates too. The highest version wins; on a version tie a
+	// pre-release is preferred. When disabled (the default), pre-releases are
+	// ignored and only stable releases are offered.
+	bool prefer_pre = config_get_bool("system", "ota_prefer_prerelease", false);
+
 	long best[VERSION_PARTS];
 	memcpy(best, installed, sizeof(best));
 	int best_rel = -1, best_asset = -1;
+	bool best_pre = false;
 
 	int count = json_len(doc, root);
 	for (int i = 0; i < count; i++) {
 		int rel = json_at(doc, root, i);
-		if (json_obj_bool(doc, rel, "draft", true) || json_obj_bool(doc, rel, "prerelease", true)) {
+		if (json_obj_bool(doc, rel, "draft", true)) {
+			continue;
+		}
+		bool is_pre = json_obj_bool(doc, rel, "prerelease", false);
+		if (is_pre && !prefer_pre) {
 			continue;
 		}
 		char tag[32];
@@ -221,8 +238,19 @@ static ota_result_t pick_release(const json_doc_t *doc) {
 		if (!json_obj_str(doc, rel, "tag_name", tag, sizeof(tag)) || !parse_version(tag, version)) {
 			continue;
 		}
-		if (version_cmp(version, best) <= 0) {
+		int cmp = version_cmp(version, best);
+		if (cmp < 0) {
 			continue;
+		}
+		if (cmp == 0) {
+			// Same version as installed: never an update. Same version as an
+			// existing candidate: a pre-release wins only when preferred.
+			if (best_rel < 0) {
+				continue;
+			}
+			if (!(prefer_pre && is_pre && !best_pre)) {
+				continue;
+			}
 		}
 		int asset = find_asset(doc, rel);
 		if (asset < 0) {
@@ -232,6 +260,7 @@ static ota_result_t pick_release(const json_doc_t *doc) {
 		memcpy(best, version, sizeof(best));
 		best_rel = rel;
 		best_asset = asset;
+		best_pre = is_pre;
 	}
 
 	if (best_rel < 0) {
