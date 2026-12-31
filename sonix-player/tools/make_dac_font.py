@@ -16,8 +16,11 @@ OUT_H = ROOT / "src" / "gui" / "audio" / "dacfont.h"
 
 CHARS = [chr(c) for c in range(32, 127)]
 FONTS = [
-    ("dac_font_rate", 84, [144, 112, 820, 85, 0]),
+    # Sampling rate: square/non-rounded corners (ROND 0), condensed and firm
+    # so it fills the upper half height on the 320x240 landscape panel.
+    ("dac_font_rate", 110, [144, 55, 640, 0, 0]),
     ("dac_font_label", 22, [36, 90, 700, 65, 0]),
+    ("dac_font_bar", 17, [36, 95, 600, 20, 0]),
     ("dac_font_small", 13, [18, 100, 520, 40, 0]),
 ]
 

@@ -3465,10 +3465,15 @@ static lv_obj_t *make_card(lv_obj_t *parent, int width, int height, int top_y) {
 	lv_obj_add_style(card, &theme_style_card, 0);
 	lv_obj_set_style_radius(card, qp_compact ? 12 : 20, 0);
 	// Control centre: dark translucent Material 3 panes. The panel behind is
-	// semi-transparent so the live page shows faintly; the cards stay dark and
-	// readable instead of washing out into the page beneath.
-	lv_obj_set_style_bg_color(card, theme_is_dark() ? theme()->surface : lv_color_mix(theme()->surface, lv_color_black(), 18), 0);
-	lv_obj_set_style_bg_opa(card, LV_OPA_90, 0);
+	// semi-transparent so the live page shows faintly; the cards use a darker
+	// smoked tonal surface at 85% opacity so they stay readable and never wash
+	// out into the page beneath (Liquid Glass's white frost surface included).
+	lv_color_t card_base = theme_is_liquid_glass() ? theme()->screen_bg : theme()->surface;
+	lv_color_t card_bg = theme_is_dark()
+		? lv_color_mix(card_base, lv_color_black(), theme_is_liquid_glass() ? 20 : 35)
+		: lv_color_mix(theme()->surface, lv_color_black(), 22);
+	lv_obj_set_style_bg_color(card, card_bg, 0);
+	lv_obj_set_style_bg_opa(card, 216, 0); // ~85%
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_outline_width(card, 1, 0);
 	lv_obj_set_style_outline_pad(card, 0, 0);
@@ -3581,30 +3586,19 @@ static void panel_glass_frost_apply(void) {
 	if (!panel) {
 		return;
 	}
-	if (theme_is_liquid_glass()) {
-		lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
-		lv_obj_set_style_bg_color(panel, theme()->screen_bg, 0);
-		// The same wallpaper and dim the main menu wears (glassbg), so the
-		// control centre is as dark as the page behind it -- opaque, never
-		// see-through, and following the user's chosen background.
-		lv_obj_set_style_bg_image_src(panel, glassbg_source(), 0);
-		lv_obj_set_style_bg_image_recolor(panel, lv_color_black(), 0);
-		lv_obj_set_style_bg_image_recolor_opa(panel, glassbg_dim_opa(), 0);
-		lv_obj_set_style_bg_image_opa(panel, LV_OPA_COVER, 0);
-	} else {
-		lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_SRC, 0);
-		lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_OPA, 0);
-		lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_RECOLOR, 0);
-		lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_RECOLOR_OPA, 0);
-		// Semi-transparent control-centre background: a dark tonal scrim
-		// that lets the page behind show slightly without brightening the
-		// sheet or hurting text contrast.
-		lv_color_t scrim = theme_is_dark()
-			? lv_color_mix(theme()->screen_bg, lv_color_black(), 70)
-			: lv_color_mix(theme()->screen_bg, lv_color_black(), 45);
-		lv_obj_set_style_bg_color(panel, scrim, 0);
-		lv_obj_set_style_bg_opa(panel, LV_OPA_70, 0);
-	}
+	// Semi-transparent control-centre background for every theme, Liquid
+	// Glass included: a dark tonal scrim over the live page so the screen
+	// underneath shows through faintly instead of being covered by an opaque
+	// wallpaper.
+	lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_SRC, 0);
+	lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_OPA, 0);
+	lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_RECOLOR, 0);
+	lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_IMAGE_RECOLOR_OPA, 0);
+	lv_color_t scrim = theme_is_dark()
+		? lv_color_mix(theme()->screen_bg, lv_color_black(), 70)
+		: lv_color_mix(theme()->screen_bg, lv_color_black(), 45);
+	lv_obj_set_style_bg_color(panel, scrim, 0);
+	lv_obj_set_style_bg_opa(panel, LV_OPA_70, 0);
 }
 
 void quickpanel_init(gui_config_t *cfg) {

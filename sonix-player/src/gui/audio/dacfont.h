@@ -20,6 +20,7 @@ typedef struct {
 
 extern const dac_font_t dac_font_rate;
 extern const dac_font_t dac_font_label;
+extern const dac_font_t dac_font_bar;
 extern const dac_font_t dac_font_small;
 
 #endif

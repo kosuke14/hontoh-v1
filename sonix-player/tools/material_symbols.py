@@ -188,7 +188,6 @@ SVG_MAP = {
     "sleep-timer-audiobook.svg": "auto_stories",
     "sleep-timer-music.svg": "bedtime",
     "sleep-timer-podcast.svg": "podcasts",
-    "sonixlink-status.svg": "cell_tower",
     "soundfield-quick.svg": "surround_sound",
     "space.svg": "space_bar",
     "star-filled.svg": ("star", "fill1"),
@@ -238,6 +237,7 @@ KEEP_FILES = {
     "airpods-gen3-chargingcase-wireless-fill.svg", "airpods-gen4-chargingcase-wireless-fill.svg",
     "airpods-pro-chargingcase-wireless-fill.svg",
     "battery.svg", "battery-charging-body.svg", "battery-charging-bolt.svg",
+    "sonixlink-status.svg", "sonixlink-icon-page.png", "sonixlink.png",
     "tidal-mark.svg", "qobuz-mark.svg",
     "cd-quality.svg", "lossy-quality.svg", "hifi-quality.svg", "dsd-quality.svg",
 }
@@ -257,7 +257,6 @@ TONES = {
 # Coloured tile PNG -> (Material Symbol, variant, tonal colour).
 TILE_MAP = {
     "dac-icon-page.png": ("settings_input_component", "default", "teal"),
-    "sonixlink-icon-page.png": ("cell_tower", "default", "blue"),
     "bluetooth-receiver-icon-page.png": ("settings_input_antenna", "default", "indigo"),
     "music.png": ("music_note", "fill1", "blue"),
     "streaming.png": ("play_circle", "fill1", "purple"),
@@ -278,7 +277,6 @@ TILE_MAP = {
     "bluetooth.png": ("bluetooth", "default", "blue"),
     "airplay.png": ("cast", "default", "indigo"),
     "wifi-transfer.png": ("sync_alt", "default", "teal"),
-    "sonixlink.png": ("cell_tower", "default", "blue"),
     "dlna.png": ("devices", "default", "purple"),
     "tidal.png": ("waves", "default", "slate"),
     "qobuz.png": ("graphic_eq", "default", "purple"),

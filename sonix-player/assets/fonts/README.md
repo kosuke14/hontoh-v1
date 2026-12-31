@@ -17,3 +17,5 @@ the font itself.
 
 CJK subsets keep the character coverage of the previous Japanese/Korean UI
 faces plus all shipped UI language strings, fitting the V1 rootfs budget.
+
+- `symbols.ttf` — fallback symbols: squared E (U+1F170) and check mark (U+2713).

@@ -103,3 +103,13 @@ accent changes repaint every adopting page automatically.
   compact chrome (44 px where layout allows).
 - UI animations and the ripple remain independently switchable in
   **Settings → Appearance** for users who prefer reduced motion.
+
+### Landscape DAC mode (1.0.5 update)
+- Pure black background; the huge sample-rate readout has square (non-rounded)
+  corners, fills the upper-half height as far as its width allows, is
+  left-aligned, has no card/frame, and is drawn in pure white.
+- A compact translucent status bar at the top shows volume icon + reading, the
+  clock, and battery percentage + icon, matching the portrait top bar.
+- GAIN and L.LATENCY buttons keep equal heights; the active fill is a deeper
+  Material purple with white ink, and the corner radius is reduced from 18 to
+  14 px.

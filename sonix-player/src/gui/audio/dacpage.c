@@ -1,6 +1,8 @@
 #include "dacpage.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 
 #include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
@@ -12,6 +14,10 @@
 #include "src/system/core/config.h"
 #include "src/system/core/panel.h"
 #include "src/system/audio/usbdac.h"
+#include "src/system/audio/alsa-controls.h"
+#include "src/system/device/clock.h"
+#include "src/system/playback/device_state.h"
+#include "src/gui/shell/volumereadout.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/audio/dacfont.h"
 #include <string.h>
@@ -298,7 +304,8 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 #define LAND_GAIN_W 112
 #define LAND_LAT_X 138
 #define LAND_LAT_W 166
-#define LAND_HINT_Y 230
+#define LAND_HINT_Y 226
+#define LAND_TOP_H 30
 
 static uint16_t land_buf[LAND_W * LAND_H];
 
@@ -419,78 +426,272 @@ static void land_format_rate(const usbdac_state_t *st, char *main_s, size_t main
 		snprintf(main_s, main_n, "%.1f kHz", st->sample_rate / 1000.0);
 	}
 }
-static void land_render(void) {
-	// Material You dark tonal background: deep neutral with quiet blue bias.
-	for (int y = 0; y < LAND_H; y++) {
-		int t = y * 255 / (LAND_H - 1);
-		int r = 16 + (22 - 16) * t / 255;
-		int g = 18 + (26 - 18) * t / 255;
-		int b = 24 + (40 - 24) * t / 255;
-		uint16_t c = land_rgb(r, g, b);
-		for (int x = 0; x < LAND_W; x++) land_buf[y * LAND_W + x] = c;
+// ---- Landscape top status bar -------------------------------------------
+// The same information as the portrait top bar: volume glyph and reading on
+// the left, clock centred, battery percentage and shell on the right. Drawn
+// directly into the 320x240 RGB565 buffer, so no LVGL widgets are involved.
+
+static int land_vol_pct;
+static int land_bat_pct = -1;
+static bool land_bat_charging;
+static uint32_t land_status_tick;
+
+static void land_status_poll(bool force) {
+	land_vol_pct = get_volume_percent();
+	uint32_t now = lv_tick_get();
+	if (!force && land_status_tick != 0 && (uint32_t)(now - land_status_tick) < 1000u) {
+		return;
 	}
-	// subtle upper tonal pane
-	land_round_rect(10, 8, LAND_W - 20, 124, 22, land_rgb(24, 28, 42), land_rgb(58, 72, 104), 1);
-	land_fill(24, 137, LAND_W - 48, 1, land_rgb(52, 64, 92));
+	land_status_tick = now;
+	if (land_status_tick == 0) land_status_tick = 1;
+	device_state_refresh_battery();
+	device_state_t state;
+	device_state_get(&state);
+	const char *bp = state.battery_percent;
+	land_bat_pct = (bp[0] >= '0' && bp[0] <= '9') ? atoi(bp) : -1;
+	if (land_bat_pct > 100) land_bat_pct = 100;
+	land_bat_charging = state.battery_charging;
+}
+
+static void land_put(int x, int y, uint16_t color) {
+	if (x >= 0 && x < LAND_W && y >= 0 && y < LAND_H) {
+		land_buf[y * LAND_W + x] = color;
+	}
+}
+
+// Normalised 0..24 point tests, matching the 24 px Material status glyphs.
+static bool land_in_round_f(float u, float v, float x0, float y0, float x1, float y1, float r) {
+	if (u < x0 || u > x1 || v < y0 || v > y1) return false;
+	float cx = u < x0 + r ? x0 + r : (u > x1 - r ? x1 - r : u);
+	float cy = v < y0 + r ? y0 + r : (v > y1 - r ? y1 - r : v);
+	float dx = u - cx, dy = v - cy;
+	return dx * dx + dy * dy <= r * r;
+}
+static bool land_in_poly_f(float u, float v, const float *pts, int n) {
+	bool inside = false;
+	for (int i = 0, j = n - 1; i < n; j = i++) {
+		float xi = pts[i * 2], yi = pts[i * 2 + 1];
+		float xj = pts[j * 2], yj = pts[j * 2 + 1];
+		if (((yi > v) != (yj > v)) &&
+			(u < (xj - xi) * (v - yi) / (yj - yi) + xi)) {
+			inside = !inside;
+		}
+	}
+	return inside;
+}
+static float land_seg_dist(float u, float v, float ax, float ay, float bx, float by) {
+	float vx = bx - ax, vy = by - ay;
+	float wx = u - ax, wy = v - ay;
+	float t = (wx * vx + wy * vy) / (vx * vx + vy * vy);
+	if (t < 0.0f) t = 0.0f;
+	if (t > 1.0f) t = 1.0f;
+	float dx = u - (ax + t * vx), dy = v - (ay + t * vy);
+	return dx * dx + dy * dy;
+}
+
+static void land_draw_volume_icon(int ox, int oy, int size, int percent, uint16_t color) {
+	static const float speaker[] = {
+		2, 9, 7, 9, 12, 5, 12, 19, 7, 15, 2, 15,
+	};
+	for (int py = 0; py < size; py++) {
+		for (int px = 0; px < size; px++) {
+			float u = (px + 0.5f) * 24.0f / size;
+			float v = (py + 0.5f) * 24.0f / size;
+			bool on = land_in_poly_f(u, v, speaker, 6);
+			if (!on && percent <= 0) {
+				if (land_seg_dist(u, v, 15, 9, 21, 15) < 2.4f ||
+					land_seg_dist(u, v, 15, 15, 21, 9) < 2.4f) {
+					on = true;
+				}
+			} else if (!on && percent > 0) {
+				float dx = u - 12.0f, dy = v - 12.0f;
+				if (dx > 1.0f && dy < dx * 1.05f && dy > -dx * 1.05f) {
+					float d = dx * dx + dy * dy;
+					float r1 = 5.2f, r2 = 9.0f, th = 1.35f;
+					if ((d > (r1 - th) * (r1 - th) && d < (r1 + th) * (r1 + th)) ||
+						(percent >= 55 && d > (r2 - th) * (r2 - th) && d < (r2 + th) * (r2 + th))) {
+						on = true;
+					}
+				}
+			}
+			if (on) land_put(ox + px, oy + py, color);
+		}
+	}
+}
+
+static void land_draw_battery_icon(int ox, int oy, int size, int percent, bool charging,
+								   uint16_t shell, uint16_t fillc, uint16_t boltc) {
+	static const float bolt[] = {
+		13, 4, 8, 12.5f, 11.5f, 12.5f, 9.5f, 20, 17, 10.5f, 13.5f, 10.5f, 16, 4,
+	};
+	for (int py = 0; py < size; py++) {
+		for (int px = 0; px < size; px++) {
+			float u = (px + 0.5f) * 24.0f / size;
+			float v = (py + 0.5f) * 24.0f / size;
+			uint16_t c = 0;
+			bool have = false;
+			if (charging && land_in_poly_f(u, v, bolt, 7)) {
+				c = boltc;
+				have = true;
+			}
+			if (!have && percent >= 0 && !charging &&
+				u >= 4.0f && u <= 4.0f + 13.5f * percent / 100.0f && v >= 8.0f && v <= 16.0f) {
+				c = fillc;
+				have = true;
+			}
+			if (!have) {
+				bool body = land_in_round_f(u, v, 2, 6, 19, 18, 2.4f) &&
+							!land_in_round_f(u, v, 4, 8, 17, 16, 1.2f);
+				bool tip = u >= 19.5f && u <= 22.0f && v >= 9.5f && v <= 14.5f;
+				if (body || tip) {
+					c = shell;
+					have = true;
+				}
+			}
+			if (have) land_put(ox + px, oy + py, c);
+		}
+	}
+}
+
+static void land_text_bounds(const dac_font_t *f, const char *text, int *top, int *bottom) {
+	int t = 10000, b = -10000;
+	for (const char *p = text; *p; p++) {
+		const dac_glyph_t *g = land_glyph(f, *p);
+		if (g && g->h) {
+			if (g->yoff < t) t = g->yoff;
+			if (g->yoff + g->h > b) b = g->yoff + g->h;
+		}
+	}
+	if (t > b) { t = 0; b = 0; }
+	*top = t;
+	*bottom = b;
+}
+static void land_text_vcenter(const dac_font_t *f, int center_y, int x, const char *text,
+							  uint16_t color, int scale_pct) {
+	int top, bot;
+	land_text_bounds(f, text, &top, &bot);
+	int y = center_y - ((top + bot) * scale_pct) / 200;
+	land_text_draw(f, x, y, text, color, scale_pct);
+}
+static void land_draw_topbar(void) {
+	uint16_t ink = land_rgb(255, 255, 255);
+	int cy = LAND_TOP_H / 2;
+	land_fill(0, 0, LAND_W, LAND_TOP_H, land_rgb(0, 0, 0));
+
+	// Volume: glyph then reading, matching the portrait bar.
+	land_draw_volume_icon(10, 5, 20, land_vol_pct, ink);
+	char vtext[VOLUMEREADOUT_TEXT_MAX];
+	volumereadout_text(land_vol_pct, vtext, sizeof(vtext));
+	land_text_vcenter(&dac_font_bar, cy, 34, vtext, ink, 100);
+
+	// Clock, centred.
+	char ctext[16];
+	if (clock_is_set()) {
+		time_t now = time(NULL);
+		struct tm local;
+		localtime_r(&now, &local);
+		clock_format_hm(ctext, sizeof(ctext), local.tm_hour, local.tm_min);
+	} else {
+		snprintf(ctext, sizeof(ctext), "--:--");
+	}
+	int cw = land_text_width(&dac_font_bar, ctext, 100);
+	land_text_vcenter(&dac_font_bar, cy, (LAND_W - cw) / 2, ctext, ink, 100);
+
+	// Battery: percentage then shell, right aligned.
+	char btext[16];
+	if (land_bat_pct >= 0) {
+		snprintf(btext, sizeof(btext), "%d%%", land_bat_pct);
+	} else {
+		snprintf(btext, sizeof(btext), "--%%");
+	}
+	int bw = land_text_width(&dac_font_bar, btext, 100);
+	land_text_vcenter(&dac_font_bar, cy, LAND_W - 30 - 4 - bw, btext, ink, 100);
+	land_draw_battery_icon(LAND_W - 26, 5, 20, land_bat_pct, land_bat_charging, ink,
+						   land_rgb(60, 190, 90), land_rgb(245, 205, 60));
+}
+
+static void land_render(void) {
+	// Pure black background: the rate readout is unframed and sits directly on
+	// the panel, with pure white ink.
+	land_fill(0, 0, LAND_W, LAND_H, land_rgb(0, 0, 0));
+	land_status_poll(false);
+	land_draw_topbar();
 
 	usbdac_state_t st;
 	usbdac_get_state(&st);
-	uint16_t ink = land_rgb(0xDC, 0xE6, 0xFF);
-	uint16_t accent = land_rgb(0xA8, 0xC7, 0xFA);
-	uint16_t mute = land_rgb(0x93, 0x9F, 0xBC);
-
-	land_text_draw(&dac_font_small, 22, 14, "USB DAC", accent, 100);
-	const char *tag = st.error[0] ? "ERROR" : (st.starting ? "STARTING" : (!st.active ? "OFF" : (st.streaming ? "STREAMING" : "WAITING")));
-	int tag_w = land_text_width(&dac_font_small, tag, 100);
-	land_text_draw(&dac_font_small, LAND_W - 22 - tag_w, 14, tag,
-				   st.error[0] ? land_rgb(0xF2, 0xB8, 0xB5) : accent, 100);
+	uint16_t ink = land_rgb(255, 255, 255);
+	uint16_t subc = land_rgb(0xB8, 0xB8, 0xC2);
+	uint16_t mute = land_rgb(0x9E, 0x9E, 0xA8);
 
 	char main_s[48], sub[48];
 	land_format_rate(&st, main_s, sizeof(main_s), sub, sizeof(sub));
 	if (!main_s[0]) snprintf(main_s, sizeof(main_s), "--");
-	// Choose the largest scale that fits the upper pane width.
-	int scale = 100;
-	int max_w = LAND_W - 44;
+
+	// The huge sampling rate fills the upper half's height as far as its width
+	// allows and is left aligned, with no card or frame around it.
+	const int rate_x = 14;
+	const int rate_y0 = LAND_TOP_H + 1;
+	const int rate_y1 = 136;
+	int top, bot;
+	land_text_bounds(&dac_font_rate, main_s, &top, &bot);
+	int ink_h = bot - top;
+	if (ink_h < 1) ink_h = 1;
 	int nat_w = land_text_width(&dac_font_rate, main_s, 100);
-	if (nat_w > max_w) scale = max_w * 100 / nat_w;
+	int max_w = LAND_W - rate_x * 2;
+	int scale_h = (rate_y1 - rate_y0) * 100 / ink_h;
+	int scale_w = nat_w > 0 ? max_w * 100 / nat_w : scale_h;
+	int scale = scale_h < scale_w ? scale_h : scale_w;
 	if (scale < 35) scale = 35;
-	int main_h = (dac_font_rate.line_height * scale + 50) / 100;
-	int main_y = 18 + (88 - main_h) / 2;
-	if (main_y < 16) main_y = 16;
-	land_text_centered(&dac_font_rate, main_y, main_s, ink, scale, 10, LAND_W - 10);
-	if (sub[0]) {
-		land_text_centered(&dac_font_small, 104, sub, accent, 100, 10, LAND_W - 10);
-	}
+	int draw_h = ink_h * scale / 100;
+	int gy = rate_y0 + ((rate_y1 - rate_y0) - draw_h) / 2 - top * scale / 100;
+	land_text_draw(&dac_font_rate, rate_x, gy, main_s, ink, scale);
+
+	// One quiet line under the rate: DSD sub-rate / error / state.
+	const char *status_s = NULL;
+	uint16_t status_c = mute;
 	if (st.error[0]) {
-		land_text_centered(&dac_font_small, 118, st.error, land_rgb(0xF2, 0xB8, 0xB5), 100, 20, LAND_W - 20);
-	} else if (!st.active && !st.starting) {
-		land_text_centered(&dac_font_small, 118, "CONNECT USB", mute, 100, 20, LAND_W - 20);
+		status_s = st.error;
+		status_c = land_rgb(0xF2, 0xB8, 0xB5);
+	} else if (st.starting) {
+		status_s = "STARTING";
+	} else if (!st.active) {
+		status_s = "CONNECT USB";
+	} else if (sub[0]) {
+		status_s = sub;
+		status_c = subc;
+	} else if (!st.streaming) {
+		status_s = "WAITING";
 	} else if (st.low_latency_fallback) {
-		land_text_centered(&dac_font_small, 118, "STANDARD BUFFER", mute, 100, 20, LAND_W - 20);
+		status_s = "STANDARD BUFFER";
+	}
+	if (status_s) {
+		land_text_draw(&dac_font_small, rate_x, 139, status_s, status_c, 100);
 	}
 
 	bool gain_on = musicsettings_high_gain();
 	bool lat_on = usbdac_low_latency_enabled();
-	uint16_t btn_off_fill = land_rgb(24, 29, 43);
-	uint16_t btn_off_border = land_rgb(92, 106, 140);
-	uint16_t btn_on_fill = land_rgb(0xA8, 0xC7, 0xFA);
-	uint16_t btn_on_border = land_rgb(0xD6, 0xE3, 0xFF);
-	uint16_t btn_on_ink = land_rgb(11, 29, 58);
+	uint16_t btn_off_fill = land_rgb(28, 28, 32);
+	uint16_t btn_off_border = land_rgb(112, 112, 122);
+	// Deeper fill when on, with slightly tighter corner rounding.
+	uint16_t btn_on_fill = land_rgb(0x7A, 0x5F, 0xC4);
+	uint16_t btn_on_press = land_rgb(0x6B, 0x51, 0xB5);
+	uint16_t btn_on_border = land_rgb(0xB9, 0xA4, 0xEB);
+	uint16_t btn_on_ink = land_rgb(255, 255, 255);
 
 	bool gain_pressed = land_pressed_btn == 1;
 	bool lat_pressed = land_pressed_btn == 2;
-	uint16_t gfill = gain_on || gain_pressed ? btn_on_fill : btn_off_fill;
+	uint16_t gfill = gain_pressed ? btn_on_press : (gain_on ? btn_on_fill : btn_off_fill);
 	uint16_t gborder = gain_on || gain_pressed ? btn_on_border : btn_off_border;
 	uint16_t gink = gain_on || gain_pressed ? btn_on_ink : ink;
-	land_round_rect(LAND_GAIN_X, LAND_BTN_Y, LAND_GAIN_W, LAND_BTN_H, 18, gfill, gborder, 2);
+	land_round_rect(LAND_GAIN_X, LAND_BTN_Y, LAND_GAIN_W, LAND_BTN_H, 14, gfill, gborder, 2);
 	int lh = dac_font_label.line_height;
 	int gly = LAND_BTN_Y + (LAND_BTN_H - lh) / 2;
 	land_text_centered(&dac_font_label, gly, "GAIN", gink, 100, LAND_GAIN_X, LAND_GAIN_X + LAND_GAIN_W);
 
-	uint16_t lfill = lat_on || lat_pressed ? btn_on_fill : btn_off_fill;
+	uint16_t lfill = lat_pressed ? btn_on_press : (lat_on ? btn_on_fill : btn_off_fill);
 	uint16_t lborder = lat_on || lat_pressed ? btn_on_border : btn_off_border;
 	uint16_t link = lat_on || lat_pressed ? btn_on_ink : ink;
-	land_round_rect(LAND_LAT_X, LAND_BTN_Y, LAND_LAT_W, LAND_BTN_H, 18, lfill, lborder, 2);
+	land_round_rect(LAND_LAT_X, LAND_BTN_Y, LAND_LAT_W, LAND_BTN_H, 14, lfill, lborder, 2);
 	land_text_centered(&dac_font_label, gly, "L.LATENCY", link, 100, LAND_LAT_X, LAND_LAT_X + LAND_LAT_W);
 
 	land_text_centered(&dac_font_small, LAND_HINT_Y, "SWIPE BACK TO EXIT", mute, 100, 0, LAND_W);
@@ -507,6 +708,7 @@ static void landscape_leave(void) {
 	if (land_touch) { lv_obj_delete(land_touch); land_touch = NULL; }
 	land_pressed = false;
 	land_pressed_btn = 0;
+	land_status_tick = 0;
 	display_video_leave();
 }
 static void dac_exit_from_landscape(void) {
@@ -588,6 +790,8 @@ static void landscape_enter(void) {
 	lv_obj_add_event_cb(land_touch, land_touch_cb, LV_EVENT_ALL, NULL);
 	lv_obj_move_foreground(land_touch);
 	land_active = true;
+	land_status_tick = 0;
+	land_status_poll(true);
 	land_timer = lv_timer_create(land_timer_cb, 33, NULL);
 	land_render();
 }
