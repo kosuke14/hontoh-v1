@@ -1,0 +1,42 @@
+/* Minimal <new> for the Hontoh RTOS player (Gearboy pass).
+ *
+ * The player is freestanding: no libstdc++ is linked.  This header carries
+ * only what sonix-player/src/gb actually references, with the real
+ * semantics: nothrow new may return NULL, throwing new aborts on failure
+ * (the -fno-exceptions behaviour of libstdc++ itself).  The operators are
+ * defined in ../cxx_runtime.cpp. */
+
+#ifndef HONTOH_CXX_NEW
+#define HONTOH_CXX_NEW
+
+#include <stddef.h>
+
+namespace std
+{
+
+struct nothrow_t
+{
+	/* explicit empty class, as upstream */
+};
+
+extern nothrow_t const nothrow;
+
+}
+
+/* size_t as the parameter type: on the mipsel o32 target it is unsigned
+ * int, so the ABI symbols are the usual _Znwj/_ZdlPv family. */
+void *operator new(size_t size);
+void *operator new[](size_t size);
+/* placement new: used by the containers' element construction */
+void *operator new(size_t, void *ptr) throw();
+void *operator new[](size_t, void *ptr) throw();
+void *operator new(size_t size, std::nothrow_t const&) throw();
+void *operator new[](size_t size, std::nothrow_t const&) throw();
+void operator delete(void *ptr) throw();
+void operator delete[](void *ptr) throw();
+void operator delete(void *ptr, size_t size) throw();
+void operator delete[](void *ptr, size_t size) throw();
+void operator delete(void *ptr, std::nothrow_t const&) throw();
+void operator delete[](void *ptr, std::nothrow_t const&) throw();
+
+#endif /* HONTOH_CXX_NEW */

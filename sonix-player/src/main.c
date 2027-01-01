@@ -98,6 +98,10 @@
 #include "src/system/net/wifi.h"
 #include "src/system/net/wifitransfer.h"
 #include "src/system/streaming/networkmusic.h"
+
+#ifdef HONTOH_RTOS
+#include "hontoh/fs.h"
+#endif
 #include "src/system/library/geniusdb.h"
 
 
@@ -2154,6 +2158,11 @@ static void limit_realtime_share(void) {
 int main(int argc, char **argv) {
 	// Bring up the Hontoh µITRON kernel before any task, mutex or timer.
 	tron_kernel_init();
+#ifdef HONTOH_RTOS
+	// Bare-metal image: mount the card (and the writable /usr/data alias)
+	// before settings or the interface read any file.
+	hontoh_fs_init();
+#endif
 
 	// On this device dying means rebooting (see above).
 	install_signal_guards();

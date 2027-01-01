@@ -31,7 +31,28 @@
  *   - Reschedule points: the dispatcher after every trap, and
  *     tron_port_unlock() when a wake/spawn/priority change raised
  *     g_need_resched (voluntary preemption on lock release).  No POSIX
- *     threads, no malloc, no syscalls.
+ *     threads, no syscalls.
+ *
+ *   - Task stacks come from the freestanding heap (heap.c malloc, which
+ *     nests tron_port_lock inside the kernel lock by design): the 64 KiB
+ *     static pool of the early port did not scale to the player (128
+ *     slots, default pthread stacks of 256 KiB).  A dead task's stack and
+ *     its TLS block cannot be freed while its context (and this trap
+ *     frame) may still live on them, so they are parked on a deferred
+ *     reclaim list and free()d at the next trap or spawn - both run from
+ *     a live task.
+ *
+ *   - Per-task TLS (MIPS32r2 local-exec): the link script lays out the
+ *     .tdata/.tbss template and exports _tls_start/_tls_filesz/
+ *     _tls_memsz.  Every task gets a heap block copying the .tdata bytes
+ *     and zero-filling the rest; the dispatcher writes CP0 UserLocal
+ *     (reg 4 sel 2) = block + 0x7000 on every switch-in.  The +0x7000
+ *     bias matches the ABI's tprel encoding (verified against
+ *     mipsel-rockbox ld: variable at template offset K is accessed at
+ *     TP + K - 0x7000), so `rdhwr $3,$29`-based accesses land inside the
+ *     block.  rdhwr $29 needs HWREna bit 29 (CP0 reg 7); the whole
+ *     UserLocal path is self-validated by a pattern round-trip at init
+ *     and disabled (old no-TLS behavior) on CPUs without the register.
  */
 
 #include "tron_port.h"
@@ -39,6 +60,12 @@
 #include "hontoh/irq.h"		/* x1600_irq_dispatch: INTC cascade on IP2 */
 
 #include <string.h>	/* memset/strncpy: libc_min.c (freestanding) */
+
+/* Freestanding heap (rtos/src/runtime/heap.c): task stacks and TLS blocks.
+ * heap.c nests tron_port_lock inside our kernel lock by design, so taking
+ * it here (spawn runs under the kernel lock) is expected and safe. */
+void *malloc(size_t n);
+void free(void *p);
 
 /* Validation aid for host emulators (QEMU Malta fires the CP0 timer on
  * IP7, real X1600E OST hardware uses IP4).  Never defined for hardware
@@ -64,6 +91,10 @@
 #define EXC_INT		0
 #define EXC_SYS		8
 
+/* TLS hardware: CP0 UserLocal (reg 4 sel 2); rdhwr $29 executes only with
+ * HWREna.ULR (reg 7 sel 0, bit 29) enabled. */
+#define HWRENA_ULR	(1u << 29)
+
 /* Exception frame as laid out by vector.S (offsets 4*i for r[i]). */
 struct port_frame {
 	uint32_t r[32];
@@ -86,9 +117,23 @@ _Static_assert(sizeof(struct port_frame) == 160,
 #define SW_BLOCK	1	/* syscall: mark caller BLOCKED */
 #define SW_EXIT		2	/* syscall: mark caller DEAD */
 
-#define PORT_MAX_TASKS	16	/* slots 0=main, 1=idle, 2.. application */
+#define PORT_MAX_TASKS	128	/* slots 0=main, 1=idle, 2.. application */
 #define PORT_MIN_STACK	1024u
-#define PORT_STACK_POOL	(64u * 1024u)
+
+/* TLS template exported by link.x1600.ld / link.player.ld: .tdata bytes at
+ * _tls_start, file size and full memory size as absolute symbols (read via
+ * the address-as-value idiom). */
+extern char _tls_start[];
+extern char _tls_filesz[];
+extern char _tls_memsz[];
+
+/* MIPS TLS ABI tprel bias: the linker encodes variable accesses as
+ * TP + (template offset - 0x7000), so the thread pointer written into
+ * CP0 UserLocal is the block base plus 0x7000 (verified against the
+ * mipsel-rockbox ld: template offset 0 -> `lw -28672($tp)`).  The block
+ * itself only needs _tls_memsz bytes; nothing ever dereferences the TP
+ * value itself. */
+#define TLS_TP_OFFSET	0x7000u
 
 struct tron_port_task {
 	void		*owner;		/* kernel tron_task_t *, NULL on idle */
@@ -101,12 +146,26 @@ struct tron_port_task {
 	uint32_t	run_seq;	/* RR timeslice ordering */
 	int		has_tcb_frame;	/* 1 = never ran: context is `frame` */
 	uint32_t	*saved;		/* frame saved on the task stack by trap */
+	void		*stack_base;	/* malloc'd stack (free()), NULL = static */
+	size_t		stack_size;	/* usable bytes at the 16-aligned payload */
+	void		*tls_block;	/* per-task TLS block (free()), NULL = none */
 	struct port_frame frame;	/* manufactured initial context */
 };
 
 static struct tron_port_task g_port_tasks[PORT_MAX_TASKS];
-static uint8_t g_stack_pool[PORT_STACK_POOL] __attribute__((aligned(16)));
-static size_t g_stack_used;
+static uint8_t g_idle_stack[2048] __attribute__((aligned(16)));
+
+/* Deferred reclaim list for dead tasks' stacks + TLS blocks: they cannot
+ * be free()d from the exit path itself (the exiting frame - and possibly
+ * this dispatcher - still runs on that stack), so a later trap or spawn
+ * reclaims them.  Each dead task parks at most one entry and both reclaim
+ * points run between two exits, so the list never grows deep. */
+struct port_dead_res {
+	void	*stack_base;
+	void	*tls_block;
+};
+static struct port_dead_res g_dead_res[16];
+static volatile int g_dead_n;
 
 static struct tron_port_task * volatile g_current;
 static volatile int g_lock_depth;
@@ -118,12 +177,22 @@ static void (*g_tick_cb)(uint32_t);
 static uint32_t g_tick_ms = 1;
 static uint32_t g_run_seq;
 static int g_port_ready;
+static int g_tls_hw;			/* 1 = UserLocal round-trip verified */
+static size_t g_tls_copy_sz;		/* bytes copied from .tdata */
+static size_t g_tls_alloc_sz;		/* heap block size, 0 = no TLS */
 
 void tron_port_syscall_switch(void);	/* vector.S */
 uint32_t *tron_port_trap(uint32_t *frame);
 extern char _exception_vector[];	/* link.x1600.ld */
 static struct tron_port_task *pick_next(struct tron_port_task *cur);
+static void port_flush_dead(void);
+static int tls_block_new(void **out);
+static void tls_tp_set(struct tron_port_task *t);
 static void put_hex32(uint32_t v);
+
+/* Runtime TLS hardware capability (UserLocal round-trip verified): for
+ * the selftest and platform bring-up diagnostics. */
+int tron_port_tls_hw(void) { return g_tls_hw; }
 
 /* ------------------------------------------------------------------ */
 /* CP0 helpers                                                          */
@@ -155,6 +224,39 @@ static inline void irq_disable(void)
 	wr_status(rd_status() & ~SR_IE);
 }
 
+static inline uint32_t rd_hwrena(void)
+{
+	uint32_t v;
+	__asm__ volatile ("mfc0 %0, $7, 0" : "=r"(v));
+	return v;
+}
+
+static inline void wr_hwrena(uint32_t v)
+{
+	__asm__ volatile ("mtc0 %0, $7, 0" :: "r"(v));
+	__asm__ volatile ("ehb");
+}
+
+static inline uint32_t rd_userlocal(void)
+{
+	uint32_t v;
+	__asm__ volatile ("mfc0 %0, $4, 2" : "=r"(v));
+	return v;
+}
+
+static inline void wr_userlocal(uint32_t v)
+{
+	__asm__ volatile ("mtc0 %0, $4, 2" :: "r"(v));
+	__asm__ volatile ("ehb");
+}
+
+static inline uint32_t rd_hwr_ulr(void)
+{
+	uint32_t v;
+	__asm__ volatile ("rdhwr %0, $29" : "=r"(v));
+	return v;
+}
+
 /* ------------------------------------------------------------------ */
 /* Tiny 64-bit divide helpers (avoid libgcc; no 64-bit division in the  */
 /* kernel hot path - these are only for time conversions/printf-land)   */
@@ -176,6 +278,84 @@ uint64_t __umoddi3(uint64_t n, uint64_t d)
 {
 	uint64_t q = __udivdi3(n, d);
 	return n - q * d;
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-task TLS (MIPS32r2 local-exec)                                   */
+/* ------------------------------------------------------------------ */
+static void tls_sizes_init(void)
+{
+	size_t memsz = (size_t)(unsigned long)_tls_memsz;
+	size_t filesz = (size_t)(unsigned long)_tls_filesz;
+
+	if (filesz > memsz)
+		filesz = memsz;		/* paranoid: bad script geometry */
+	if (memsz == 0) {
+		g_tls_copy_sz = 0;
+		g_tls_alloc_sz = 0;	/* image carries no __thread data */
+		return;
+	}
+	g_tls_copy_sz = filesz;
+	g_tls_alloc_sz = (memsz + 15u) & ~(size_t)15u;
+	if (g_tls_alloc_sz < 16u)
+		g_tls_alloc_sz = 16u;
+}
+
+/* Allocate + fill one task's TLS block from the template.  Returns 0 with
+ * *out = NULL when the image has no TLS at all; returns -1 only on heap
+ * exhaustion (callers turn that into a spawn failure). */
+static int tls_block_new(void **out)
+{
+	uint8_t *blk;
+
+	*out = NULL;
+	if (!g_tls_alloc_sz)
+		return 0;
+	blk = malloc(g_tls_alloc_sz);
+	if (!blk)
+		return -1;
+	memcpy(blk, _tls_start, g_tls_copy_sz);
+	memset(blk + g_tls_copy_sz, 0, g_tls_alloc_sz - g_tls_copy_sz);
+	*out = blk;
+	return 0;
+}
+
+/* Write the thread pointer for `t` into CP0 UserLocal.  Called on every
+ * switch-in from the dispatcher (and once at main attach): always set
+ * from the incoming task, so no save/restore bookkeeping is needed.  A
+ * NULL block (idle, or no-TLS image) leaves UserLocal at 0 - nothing in
+ * those contexts reads TLS. */
+static void tls_tp_set(struct tron_port_task *t)
+{
+	uint32_t tp = 0;
+
+	if (g_tls_hw && t->tls_block)
+		tp = (uint32_t)(unsigned long)t->tls_block + TLS_TP_OFFSET;
+	wr_userlocal(tp);
+}
+
+static void port_dead_push(void *stack_base, void *tls_block)
+{
+	if (g_dead_n < (int)(sizeof(g_dead_res) / sizeof(g_dead_res[0]))) {
+		g_dead_res[g_dead_n].stack_base = stack_base;
+		g_dead_res[g_dead_n].tls_block = tls_block;
+		g_dead_n++;
+	}
+}
+
+/* Reclaim dead tasks' stacks + TLS blocks.  Callers: the trap dispatcher
+ * (before the exception is handled - the current task is LIVE there, so
+ * its stack is never on the list) and tron_port_spawn (runs from a live
+ * task under the kernel lock).  Single core + kernel lock: nothing can
+ * run between a push and the next flush. */
+static void port_flush_dead(void)
+{
+	while (g_dead_n > 0) {
+		struct port_dead_res *r = &g_dead_res[--g_dead_n];
+
+		free(r->tls_block);	/* free(NULL) is a no-op */
+		free(r->stack_base);
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -231,10 +411,29 @@ void tron_port_init(void)
 	g_need_resched = 0;
 	g_switch_kind = SW_SWITCH;
 	g_current = NULL;
-	g_stack_used = 0;
 	g_run_seq = 0;
+	g_dead_n = 0;
 
-	/* Slot 1: the idle context.  prio 63 = lowest; owner NULL. */
+	/* TLS hardware: enable rdhwr $29 (HWREna.ULR), then validate the
+	 * UserLocal register by round-tripping a pattern through mtc0/mfc0
+	 * and - only if the write took - rdhwr $29.  CPUs without the
+	 * register (e.g. QEMU's Malta 24Kf/34Kf: mtc0 $4,2 is dropped)
+	 * leave g_tls_hw = 0 and the port runs exactly like the old no-TLS
+	 * image; real X1600E (MIPS32r2, glibc-class TLS) round-trips fine. */
+	wr_hwrena(rd_hwrena() | HWRENA_ULR);
+	{
+		const uint32_t magic = 0x7a5a5a7au;
+
+		wr_userlocal(magic);
+		g_tls_hw = 0;
+		if (rd_userlocal() == magic)
+			g_tls_hw = (rd_hwr_ulr() == magic);
+		wr_userlocal(0);
+	}
+	tls_sizes_init();
+
+	/* Slot 1: the idle context.  prio 63 = lowest; owner NULL.  Static
+	 * stack (never reclaimed); no TLS block - the idle body reads none. */
 	idle = &g_port_tasks[1];
 	idle->owner = NULL;
 	strncpy(idle->name, "idle", sizeof(idle->name) - 1);
@@ -246,9 +445,12 @@ void tron_port_init(void)
 	idle->run_seq = ++g_run_seq;
 	idle->has_tcb_frame = 1;
 	idle->saved = NULL;
+	idle->stack_base = NULL;
+	idle->stack_size = sizeof(g_idle_stack);
+	idle->tls_block = NULL;
 	port_frame_init(&idle->frame, (void *)port_idle_body,
-			g_stack_pool + 2048, NULL, (void *)port_task_death_guard);
-	g_stack_used = 2048;
+			g_idle_stack + sizeof(g_idle_stack), NULL,
+			(void *)port_task_death_guard);
 
 	g_port_ready = 1;
 }
@@ -268,7 +470,17 @@ tron_port_task_t *tron_port_attach_main(void *self)
 	t->run_seq = ++g_run_seq;
 	t->has_tcb_frame = 0;	/* live in the CPU right now */
 	t->saved = NULL;
+	t->stack_base = NULL;	/* the boot stack at _stack_top, never freed */
+	t->stack_size = 0;
+	t->tls_block = NULL;
+	if (tls_block_new(&t->tls_block) != 0) {
+		t->tls_block = NULL;
+		x1600_uart_puts("port: main TLS alloc failed, TLS off\n");
+	}
 	g_current = t;
+	/* The main task runs before its first trap, so arm its thread
+	 * pointer right here (HWREna was set up by tron_port_init). */
+	tls_tp_set(t);
 	return t;
 }
 
@@ -369,18 +581,32 @@ tron_port_task_t *tron_port_spawn(void *owner, void (*trampoline)(void *),
 				  void *arg, size_t stack_size)
 {
 	struct tron_port_task *t;
-	uint8_t *sp;
+	uint8_t *sp, *base;
+	void *tls_blk = NULL;
 	size_t sz = stack_size < PORT_MIN_STACK ? PORT_MIN_STACK : stack_size;
 	int i;
 
-	sz = (sz + 15u) & ~(size_t)15u;
-	if (g_stack_used + sz > PORT_STACK_POOL) return NULL;
-	sp = g_stack_pool + g_stack_used;
-	g_stack_used += sz;
+	/* Reclaim dead tasks' stacks/TLS first so repeated spawn/exit cycles
+	 * reuse the same heap instead of draining it. */
+	port_flush_dead();
 
 	for (i = 2; i < PORT_MAX_TASKS; i++)
 		if (g_port_tasks[i].state == PRT_DEAD) break;
-	if (i == PORT_MAX_TASKS) { g_stack_used -= sz; return NULL; }
+	if (i == PORT_MAX_TASKS) return NULL;
+
+	/* Heap-allocated stack: 16-aligned payload, `base` kept for free().
+	 * Called with the kernel lock held (tk_sta_tsk); malloc nests the
+	 * port lock inside it, which is supported.  Returns NULL cleanly on
+	 * exhaustion (heap or slots). */
+	sz = (sz + 15u) & ~(size_t)15u;
+	base = malloc(sz + 15u);
+	if (!base) return NULL;
+	sp = (uint8_t *)(((uintptr_t)base + 15u) & ~(uintptr_t)15u);
+
+	if (tls_block_new(&tls_blk) != 0) {
+		free(base);
+		return NULL;
+	}
 
 	t = &g_port_tasks[i];
 	t->owner = owner;
@@ -393,6 +619,9 @@ tron_port_task_t *tron_port_spawn(void *owner, void (*trampoline)(void *),
 	t->run_seq = ++g_run_seq;
 	t->has_tcb_frame = 1;
 	t->saved = NULL;
+	t->stack_base = base;
+	t->stack_size = sz;
+	t->tls_block = tls_blk;
 	port_frame_init(&t->frame, (void *)trampoline,
 			sp + sz, arg, (void *)port_task_death_guard);
 
@@ -534,6 +763,12 @@ uint32_t *tron_port_trap(uint32_t *raw)
 	if (!cur) trap_panic(f, "trap with no current task");
 
 	g_in_trap++;
+	/* Reclaim dead tasks' stacks + TLS blocks.  The current task is LIVE
+	 * here, so nothing on the reclaim list is in use - in particular the
+	 * stack this very trap frame was saved on (a just-exited task is
+	 * only parked on the list in the SW_EXIT branch below and reclaimed
+	 * by a *later* trap or spawn). */
+	port_flush_dead();
 	cur->saved = raw;		/* context lives on the task's stack */
 	cur->lock_depth = g_lock_depth;
 
@@ -545,6 +780,12 @@ uint32_t *tron_port_trap(uint32_t *raw)
 			cur->state = PRT_BLOCKED;
 		} else if (kind == SW_EXIT) {
 			cur->state = PRT_DEAD;
+			/* Park the exiting task's resources; free()d by the
+			 * next trap/spawn (never here - we still execute on
+			 * that stack until the eret below). */
+			port_dead_push(cur->stack_base, cur->tls_block);
+			cur->stack_base = NULL;
+			cur->tls_block = NULL;
 		}
 		/* SW_SWITCH: caller stays LIVE (yield / preempt-on-unlock) */
 	} else if (exc == EXC_INT) {
@@ -589,6 +830,12 @@ uint32_t *tron_port_trap(uint32_t *raw)
 	g_lock_depth = next->lock_depth;
 	g_need_resched = 0;
 	g_in_trap--;
+
+	/* Arm the incoming task's thread pointer (CP0 UserLocal), always
+	 * from the task itself - including when next == cur - so every
+	 * eret resumes with the right TLS base and no save/restore is
+	 * needed. */
+	tls_tp_set(next);
 
 	{
 		struct port_frame *out = next->has_tcb_frame

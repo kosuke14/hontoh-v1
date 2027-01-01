@@ -1,0 +1,140 @@
+/* Minimal <istream> for the Hontoh RTOS player (Gearboy pass).
+ * read/seekg/tellg/ignore/gcount over the streambuf virtuals. */
+
+#ifndef HONTOH_CXX_ISTREAM
+#define HONTOH_CXX_ISTREAM
+
+#include "ios"
+#include "streambuf"
+
+namespace std
+{
+
+template <typename T>
+class basic_istream : virtual public basic_ios<T>
+{
+public:
+	basic_istream(basic_streambuf<T> *sb)
+	{
+		this->init(sb);
+	}
+
+	virtual ~basic_istream()
+	{
+	}
+
+	basic_istream& read(char *s, streamsize count)
+	{
+		this->m_gcount = 0;
+		if (!this->good() || !this->m_sb)
+		{
+			this->setstate(ios_base::failbit);
+			return *this;
+		}
+		if (count > 0)
+		{
+			streamsize got = this->m_sb->sgetn(s, count);
+			this->m_gcount = got;
+			if (got != count)
+			{
+				this->setstate(ios_base::eofbit);
+				this->setstate(ios_base::failbit);
+			}
+		}
+		return *this;
+	}
+
+	basic_istream& seekg(streampos pos)
+	{
+		if (this->good() && this->m_sb)
+		{
+			if (this->m_sb->pubseekpos(pos, ios_base::in) == streampos(-1))
+				this->setstate(ios_base::failbit);
+		}
+		return *this;
+	}
+
+	basic_istream& seekg(streamoff off, ios_base::seekdir dir)
+	{
+		if (this->good() && this->m_sb)
+		{
+			if (this->m_sb->pubseekoff(off, dir, ios_base::in) == streampos(-1))
+				this->setstate(ios_base::failbit);
+		}
+		return *this;
+	}
+
+	streampos tellg()
+	{
+		if (!this->good() || !this->m_sb)
+			return streampos(-1);
+		return this->m_sb->pubseekoff(0, ios_base::cur, ios_base::in);
+	}
+
+	basic_istream& ignore(streamsize count)
+	{
+		if (!this->good() || !this->m_sb)
+			return *this;
+		/* read and discard (as upstream does for the unbounded form); this
+		 * also raises eofbit at end of file the way MBC3's LoadRam path
+		 * expects a real stream to behave */
+		this->m_gcount = 0;
+		char sink[64];
+		while (count > 0)
+		{
+			streamsize chunk = count < (streamsize)sizeof(sink) ? count : (streamsize)sizeof(sink);
+			streamsize got = this->m_sb->sgetn(sink, chunk);
+			this->m_gcount += got;
+			if (got == 0)
+			{
+				this->setstate(ios_base::eofbit);
+				break;
+			}
+			count -= got;
+		}
+		return *this;
+	}
+
+	int peek()
+	{
+		if (!this->good() || !this->m_sb)
+			return -1;
+		char c = 0;
+		streamsize got = this->m_sb->sgetn(&c, 1);
+		if (got != 1)
+			return -1;
+		/* step back one */
+		this->m_sb->pubseekoff(-1, ios_base::cur, ios_base::in);
+		return (int)(unsigned char)c;
+	}
+
+	int get()
+	{
+		if (!this->good() || !this->m_sb)
+			return -1;
+		char c = 0;
+		streamsize got = this->m_sb->sgetn(&c, 1);
+		this->m_gcount = got;
+		if (got != 1)
+		{
+			this->setstate(ios_base::eofbit);
+			return -1;
+		}
+		return (int)(unsigned char)c;
+	}
+
+	basic_istream& operator>>(basic_istream& (*manip)(basic_istream&))
+	{
+		return manip(*this);
+	}
+
+	basic_istream& operator>>(ios_base& (*manip)(ios_base&))
+	{
+		manip(*this);
+		return *this;
+	}
+};
+
+}
+
+#endif /* HONTOH_CXX_ISTREAM */

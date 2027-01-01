@@ -1,0 +1,347 @@
+/* Minimal std::list for the Hontoh RTOS player (Gearboy pass). */
+
+#ifndef HONTOH_CXX_LIST
+#define HONTOH_CXX_LIST
+
+#include <stddef.h>
+
+#include "new"
+#include "utility"
+
+namespace std
+{
+
+template <typename T>
+class list
+{
+	struct node
+	{
+		node *prev;
+		node *next;
+		unsigned char storage[sizeof(T)];
+	};
+
+	template <typename NodePtr, typename RefPtr>
+	class iter
+	{
+	public:
+		typedef NodePtr pointer;
+
+		explicit iter(NodePtr n = 0) : m_node(n)
+		{
+		}
+
+		/* conversion from iterator to const_iterator */
+		iter(const iter<T *, T *>& other) : m_node(other.m_node)
+		{
+		}
+
+		RefPtr& operator*() const
+		{
+			return *reinterpret_cast<RefPtr *>(m_node->storage);
+		}
+
+		RefPtr *operator->() const
+		{
+			return reinterpret_cast<RefPtr *>(m_node->storage);
+		}
+
+		iter& operator++()
+		{
+			m_node = m_node->next;
+			return *this;
+		}
+
+		iter operator++(int)
+		{
+			iter tmp(m_node);
+			m_node = m_node->next;
+			return tmp;
+		}
+
+		iter& operator--()
+		{
+			m_node = m_node->prev;
+			return *this;
+		}
+
+		iter operator--(int)
+		{
+			iter tmp(m_node);
+			m_node = m_node->prev;
+			return tmp;
+		}
+
+		bool operator==(const iter& other) const
+		{
+			return m_node == other.m_node;
+		}
+
+		bool operator!=(const iter& other) const
+		{
+			return m_node != other.m_node;
+		}
+
+		NodePtr m_node;
+	};
+
+public:
+	typedef size_t size_type;
+	typedef T value_type;
+	typedef T& reference;
+	typedef const T& const_reference;
+	typedef iter<node *, T> iterator;
+	typedef iter<node const *, const T> const_iterator;
+	typedef iter<node *, T> reverse_iterator_impl;
+
+	class reverse_iterator
+	{
+	public:
+		explicit reverse_iterator(node *n = 0) : m_node(n)
+		{
+		}
+
+		T& operator*() const
+		{
+			return *reinterpret_cast<T *>(m_node->storage);
+		}
+
+		T *operator->() const
+		{
+			return reinterpret_cast<T *>(m_node->storage);
+		}
+
+		reverse_iterator& operator++()
+		{
+			m_node = m_node->prev;
+			return *this;
+		}
+
+		reverse_iterator operator++(int)
+		{
+			reverse_iterator tmp(m_node);
+			m_node = m_node->prev;
+			return tmp;
+		}
+
+		bool operator==(const reverse_iterator& other) const
+		{
+			return m_node == other.m_node;
+		}
+
+		bool operator!=(const reverse_iterator& other) const
+		{
+			return m_node != other.m_node;
+		}
+
+		node *m_node;
+	};
+
+	list() : m_head(0), m_tail(0), m_size(0)
+	{
+	}
+
+	list(const list& other) : m_head(0), m_tail(0), m_size(0)
+	{
+		for (node *n = other.m_head; n; n = n->next)
+			push_back(*reinterpret_cast<T *>(n->storage));
+	}
+
+	list& operator=(const list& other)
+	{
+		if (this != &other)
+		{
+			clear();
+			for (node *n = other.m_head; n; n = n->next)
+				push_back(*reinterpret_cast<T *>(n->storage));
+		}
+		return *this;
+	}
+
+	~list()
+	{
+		clear();
+	}
+
+	void push_back(const T& value)
+	{
+		node *n = alloc_node();
+		new (static_cast<void *>(n->storage)) T(value);
+		link_back(n);
+	}
+
+	void push_front(const T& value)
+	{
+		node *n = alloc_node();
+		new (static_cast<void *>(n->storage)) T(value);
+		link_front(n);
+	}
+
+	void pop_back()
+	{
+		erase_one(m_tail);
+	}
+
+	void pop_front()
+	{
+		erase_one(m_head);
+	}
+
+	reference front()
+	{
+		return *reinterpret_cast<T *>(m_head->storage);
+	}
+
+	const_reference front() const
+	{
+		return *reinterpret_cast<const T *>(m_head->storage);
+	}
+
+	reference back()
+	{
+		return *reinterpret_cast<T *>(m_tail->storage);
+	}
+
+	const_reference back() const
+	{
+		return *reinterpret_cast<const T *>(m_tail->storage);
+	}
+
+	iterator begin()
+	{
+		return iterator(m_head);
+	}
+
+	iterator end()
+	{
+		return iterator(0);
+	}
+
+	const_iterator begin() const
+	{
+		return const_iterator(m_head);
+	}
+
+	const_iterator end() const
+	{
+		return const_iterator(0);
+	}
+
+	reverse_iterator rbegin()
+	{
+		return reverse_iterator(m_tail);
+	}
+
+	reverse_iterator rend()
+	{
+		return reverse_iterator(0);
+	}
+
+	iterator insert(iterator position, const T& value)
+	{
+		node *n = alloc_node();
+		new (static_cast<void *>(n->storage)) T(value);
+		if (!m_head)
+		{
+			link_back(n);
+		}
+		else if (position.m_node == 0)
+		{
+			link_back(n);
+		}
+		else
+		{
+			node *at = position.m_node;
+			n->prev = at->prev;
+			n->next = at;
+			if (at->prev)
+				at->prev->next = n;
+			else
+				m_head = n;
+			at->prev = n;
+			m_size++;
+		}
+		return iterator(n);
+	}
+
+	iterator erase(iterator position)
+	{
+		node *next = position.m_node ? position.m_node->next : 0;
+		erase_one(position.m_node);
+		return iterator(next);
+	}
+
+	void clear()
+	{
+		while (m_head)
+			erase_one(m_head);
+	}
+
+	bool empty() const
+	{
+		return m_size == 0;
+	}
+
+	size_type size() const
+	{
+		return m_size;
+	}
+
+private:
+	node *m_head;
+	node *m_tail;
+	size_type m_size;
+
+	static node *alloc_node()
+	{
+		node *n = (node *)operator new(sizeof(node));
+		n->prev = 0;
+		n->next = 0;
+		return n;
+	}
+
+	void link_back(node *n)
+	{
+		n->prev = m_tail;
+		n->next = 0;
+		if (m_tail)
+			m_tail->next = n;
+		else
+			m_head = n;
+		m_tail = n;
+		m_size++;
+	}
+
+	void link_front(node *n)
+	{
+		n->prev = 0;
+		n->next = m_head;
+		if (m_head)
+			m_head->prev = n;
+		else
+			m_tail = n;
+		m_head = n;
+		m_size++;
+	}
+
+	void erase_one(node *n)
+	{
+		if (!n)
+			return;
+		if (n->prev)
+			n->prev->next = n->next;
+		else
+			m_head = n->next;
+		if (n->next)
+			n->next->prev = n->prev;
+		else
+			m_tail = n->prev;
+		reinterpret_cast<T *>(n->storage)->~T();
+		operator delete(n, std::nothrow);
+		m_size--;
+	}
+};
+
+}
+
+#endif /* HONTOH_CXX_LIST */

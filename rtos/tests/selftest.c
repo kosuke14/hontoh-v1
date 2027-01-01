@@ -14,6 +14,11 @@
  *   5. eventflag ANDW wake with partial pattern set first
  *   6. mutex priority inheritance: raise while waiting, restore on release
  *   7. tk_wup_tsk / tk_slp_tsk pairing
+ *   8. stack exhaustion (heap-backed stacks) fails cleanly with E_NOMEM
+ *   9. repeated spawn/exit cycles (> 128 slots, 1 MB stacks) reuse
+ *      slots/stacks without leaking
+ *  10. per-task TLS: CP0 UserLocal + rdhwr $29, two tasks each with their
+ *      own static __thread storage across context switches
  *
  * Determinism: started tasks always run before the starter (they have
  * higher priority), so each tk_sta_tsk()/wake acts as an explicit
@@ -313,6 +318,110 @@ static void test_wup(void)
 /* ------------------------------------------------------------------ */
 /* 8. freestanding runtime: heap + printf + string helpers              */
 /* ------------------------------------------------------------------ */
+static void t_noop(VP_INT exinf)
+{
+	(void)exinf;
+	tk_ext_tsk();
+}
+
+static void test_stack_exhaust(void)
+{
+	ID t = tk_cre_tsk(&(T_CTSK){
+		.tskatr = TA_HLNG, .exinf = 0, .task = t_noop,
+		.itskpri = 5, .stksz = 256u * 1024u * 1024u,
+		.stk = NULL, .name = "huge" });
+	ER er = (ER)-1;
+
+	if (TMOOK(t)) {
+		er = tk_sta_tsk(t, 0);	/* heap cannot hold 256 MB */
+		tk_del_tsk(t);
+	}
+	report("stack exhaustion E_NOMEM", er < 0);
+}
+
+/* Repeated spawn/exit far beyond the 128 port slots and far beyond what
+ * the heap could hold if the 1 MB stacks leaked: every cycle must reclaim
+ * the previous task's stack/TLS and reuse a slot. */
+static void test_slot_reuse(void)
+{
+	int i, ok = 1;
+
+	for (i = 0; i < 260; i++) {
+		ID t = tk_cre_tsk(&(T_CTSK){
+			.tskatr = TA_HLNG, .exinf = 0, .task = t_noop,
+			.itskpri = 5, .stksz = 1024u * 1024u,
+			.stk = NULL, .name = "reuse" });
+		if (!TMOOK(t)) { ok = 0; break; }
+		if (tk_sta_tsk(t, 0) != E_OK) { ok = 0; break; }
+		tk_del_tsk(t);
+	}
+	report("slot/stack reuse 260 cycles", ok);
+}
+
+/* ------------------------------------------------------------------ */
+/* 9. per-task TLS (MIPS32r2 local-exec via CP0 UserLocal)              */
+/* ------------------------------------------------------------------ */
+int tron_port_tls_hw(void);	/* tron_port_x1600.c: Config3.UL present */
+
+static __thread volatile int tls_val;			/* .tbss */
+static __thread volatile uint32_t tls_const = 0x5a5aa5a5u;	/* .tdata */
+static volatile int g_tls_seen[2];
+
+static void t_tls_worker(VP_INT exinf)
+{
+	int id = (int)exinf;
+
+	tls_val = id + 100;
+	tk_dly_tsk(30);			/* force >= 2 real context switches */
+	g_tls_seen[id] = (tls_val == id + 100 &&
+			  tls_const == 0x5a5aa5a5u) ? tls_val : -1;
+	tk_ext_tsk();
+}
+
+static void test_tls(void)
+{
+	T_CTSK c;
+	ID w0, w1;
+	uint32_t tp, ul;
+
+	if (!tron_port_tls_hw()) {
+		/* CPU without a working CP0 UserLocal register (e.g. QEMU's
+		 * Malta 24Kf default): the port runs TLS-less by design and
+		 * __thread accesses would fault, so nothing to exercise.
+		 * Run `qemu-system-mipsel -cpu P5600` for the full TLS
+		 * validation (P5600 implements UserLocal). */
+		con_puts("SKIP tls hw UserLocal (no UserLocal hw)\n");
+		con_puts("SKIP tls per-task (no UserLocal hw)\n");
+		return;
+	}
+
+	/* rdhwr $29 must return the CP0 UserLocal the dispatcher wrote for
+	 * this task (validates HWREna.ULR + UserLocal plumbing). */
+	__asm__ volatile ("rdhwr %0, $29" : "=r"(tp));
+	__asm__ volatile ("mfc0 %0, $4, 2" : "=r"(ul));
+	report("tls hw UserLocal", tp != 0 && tp == ul);
+
+	tls_val = 555;			/* main task's own block */
+	c.tskatr = TA_HLNG; c.exinf = 0; c.task = t_tls_worker;
+	c.itskpri = 6; c.stksz = STKSZ; c.stk = NULL; c.name = "tls0";
+	w0 = tk_cre_tsk(&c);
+	c.itskpri = 7; c.name = "tls1";
+	w1 = tk_cre_tsk(&c);
+	if (!TMOOK(w0) || !TMOOK(w1)) {
+		report("tls per-task: create", 0);
+		return;
+	}
+	g_tls_seen[0] = g_tls_seen[1] = -1;
+	tk_sta_tsk(w0, 0);		/* writes 100, delays */
+	tk_sta_tsk(w1, 1);		/* writes 101, delays */
+	tk_dly_tsk(60);			/* both wake, verify, exit */
+	report("tls per-task", g_tls_seen[0] == 100 && g_tls_seen[1] == 101 &&
+	       tls_val == 555);
+}
+
+/* ------------------------------------------------------------------ */
+/* 10. freestanding runtime: heap + printf + string helpers             */
+/* ------------------------------------------------------------------ */
 void *malloc(size_t n);
 void free(void *p);
 void *calloc(size_t n, size_t sz);
@@ -379,6 +488,9 @@ void selftest_run(void)
 	test_eventflag();
 	test_mutex_pi();
 	test_wup();
+	test_stack_exhaust();
+	test_slot_reuse();
+	test_tls();
 	test_runtime();
 
 	con_puts("--- selftest: ");

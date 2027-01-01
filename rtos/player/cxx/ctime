@@ -1,0 +1,23 @@
+/* Minimal <ctime>. */
+
+#ifndef HONTOH_CXX_CTIME
+#define HONTOH_CXX_CTIME
+
+#include <time.h>
+
+namespace std
+{
+
+using ::size_t;
+using ::time_t;
+using ::clock_t;
+using ::tm;
+using ::time;
+using ::gmtime;
+using ::localtime;
+using ::mktime;
+using ::strftime;
+
+}
+
+#endif /* HONTOH_CXX_CTIME */

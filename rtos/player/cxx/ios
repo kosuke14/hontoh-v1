@@ -1,0 +1,183 @@
+/* Minimal <ios>: ios_base constants/state and basic_ios.
+ *
+ * The mode/dir/state constants are static constexpr members so both
+ * `ios::binary` and the object form `stream.end` (which src/gb's
+ * ResetROMPreservingRAM uses) resolve, with no out-of-line definitions. */
+
+#ifndef HONTOH_CXX_IOS
+#define HONTOH_CXX_IOS
+
+#include "iosfwd"
+
+namespace std
+{
+
+class ios_base
+{
+public:
+	typedef int openmode;
+	static openmode const in = 1;
+	static openmode const out = 2;
+	static openmode const ate = 4;
+	static openmode const app = 8;
+	static openmode const trunc = 16;
+	static openmode const binary = 32;
+
+	typedef int seekdir;
+	static seekdir const beg = 0;
+	static seekdir const cur = 1;
+	static seekdir const end = 2;
+
+	typedef int iostate;
+	static iostate const goodbit = 0;
+	static iostate const eofbit = 1;
+	static iostate const failbit = 2;
+	static iostate const badbit = 4;
+
+	typedef int fmtflags;
+	static fmtflags const dec = 1;
+	static fmtflags const hex = 2;
+	static fmtflags const oct = 4;
+	static fmtflags const skipws = 8;
+	static fmtflags const boolalpha = 16;
+	static fmtflags const showbase = 32;
+	static fmtflags const showpoint = 64;
+	static fmtflags const showpos = 128;
+	static fmtflags const uppercase = 256;
+	static fmtflags const fixed = 512;
+	static fmtflags const scientific = 1024;
+	static fmtflags const internal = 2048;
+	static fmtflags const left = 4096;
+	static fmtflags const right = 8192;
+	static fmtflags const adjustfield = (left | right | internal);
+	static fmtflags const basefield = (dec | oct | hex);
+	static fmtflags const floatfield = (fixed | scientific);
+
+	ios_base() : m_flags(skipws | dec), m_state(goodbit)
+	{
+	}
+
+	virtual ~ios_base()
+	{
+	}
+
+	fmtflags flags() const
+	{
+		return m_flags;
+	}
+
+	fmtflags flags(fmtflags f)
+	{
+		fmtflags old = m_flags;
+		m_flags = f;
+		return old;
+	}
+
+	fmtflags setf(fmtflags f)
+	{
+		m_flags |= f;
+		return m_flags;
+	}
+
+	fmtflags setf(fmtflags f, fmtflags mask)
+	{
+		m_flags = (m_flags & ~mask) | (f & mask);
+		return m_flags;
+	}
+
+protected:
+	fmtflags m_flags;
+	iostate m_state;
+};
+
+template <typename T>
+class basic_ios : public ios_base
+{
+public:
+	typedef T char_type;
+
+	basic_ios() : m_sb(0), m_gcount(0)
+	{
+	}
+
+	void init(basic_streambuf<T> *sb)
+	{
+		m_sb = sb;
+		m_state = goodbit;
+		m_gcount = 0;
+	}
+
+	basic_streambuf<T> *rdbuf() const
+	{
+		return m_sb;
+	}
+
+	/* upstream clears the state when the buffer is swapped, which
+	 * memory_stream's construction (ostream(NULL) then rdbuf) relies on */
+	basic_streambuf<T> *rdbuf(basic_streambuf<T> *sb)
+	{
+		basic_streambuf<T> *old = m_sb;
+		m_sb = sb;
+		m_state = goodbit;
+		m_gcount = 0;
+		return old;
+	}
+
+	bool good() const
+	{
+		return m_state == goodbit;
+	}
+
+	bool eof() const
+	{
+		return (m_state & eofbit) != 0;
+	}
+
+	bool fail() const
+	{
+		return (m_state & (failbit | badbit)) != 0;
+	}
+
+	bool bad() const
+	{
+		return (m_state & badbit) != 0;
+	}
+
+	bool operator!() const
+	{
+		return fail();
+	}
+
+	operator bool() const
+	{
+		return !fail();
+	}
+
+	iostate rdstate() const
+	{
+		return m_state;
+	}
+
+	void clear(iostate state = goodbit)
+	{
+		m_state = state;
+	}
+
+	void setstate(iostate state)
+	{
+		m_state |= state;
+	}
+
+	streamsize gcount() const
+	{
+		return m_gcount;
+	}
+
+protected:
+	basic_streambuf<T> *m_sb;
+	streamsize m_gcount;
+};
+
+}
+
+#endif /* HONTOH_CXX_IOS */

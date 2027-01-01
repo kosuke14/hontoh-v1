@@ -1,0 +1,38 @@
+/* Minimal <iosfwd>: forward declarations only, as upstream expects. */
+
+#ifndef HONTOH_CXX_IOSFWD
+#define HONTOH_CXX_IOSFWD
+
+namespace std
+{
+
+class ios_base;
+
+template <typename T>
+class basic_streambuf;
+
+template <typename T>
+class basic_ios;
+
+template <typename T>
+class basic_istream;
+
+template <typename T>
+class basic_ostream;
+
+template <typename T>
+class basic_stringbuf;
+
+typedef basic_streambuf<char> streambuf;
+typedef basic_ios<char> ios;
+typedef basic_istream<char> istream;
+typedef basic_ostream<char> ostream;
+typedef basic_stringbuf<char> stringbuf;
+
+typedef long long streamsize;
+typedef long long streampos;
+typedef long long streamoff;
+
+}
+
+#endif /* HONTOH_CXX_IOSFWD */

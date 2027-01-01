@@ -1,0 +1,43 @@
+/* Minimal <algorithm>: only what Gearboy's compiled subset uses. */
+
+#ifndef HONTOH_CXX_ALGORITHM
+#define HONTOH_CXX_ALGORITHM
+
+namespace std
+{
+
+template <typename T>
+const T& min(const T& a, const T& b)
+{
+	return b < a ? b : a;
+}
+
+template <typename T>
+const T& max(const T& a, const T& b)
+{
+	return a < b ? b : a;
+}
+
+template <typename T, typename Compare>
+const T& min(const T& a, const T& b, Compare comp)
+{
+	return comp(b, a) ? b : a;
+}
+
+template <typename T, typename Compare>
+const T& max(const T& a, const T& b, Compare comp)
+{
+	return comp(a, b) ? b : a;
+}
+
+template <typename InputIt, typename OutputIt, typename UnaryOp>
+OutputIt transform(InputIt first, InputIt last, OutputIt out, UnaryOp op)
+{
+	while (first != last)
+		*out++ = op(*first++);
+	return out;
+}
+
+}
+
+#endif /* HONTOH_CXX_ALGORITHM */

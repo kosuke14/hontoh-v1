@@ -7,10 +7,12 @@ runs unmodified; everything below it is this port.
 ```
 rtos/
   Makefile                      cross build (ELF + raw bin + `check` + `dis`)
-  link.x1600.ld                 load/entry 0x80F00000, 4KiB .vector page
+  link.x1600.ld                 load/entry 0x80F00000, 4KiB .vector page,
+                                .tdata/.tbss TLS template + heap range
   src/startup.S                 _start: CPU state, .bss, sp, EBase, -> main()
   src/vector.S                  EBase vector page + full trap frame/restore
-  src/port/tron_port_x1600.c    the port: lock, scheduler, dispatcher, tick
+  src/port/tron_port_x1600.c    the port: lock, scheduler, dispatcher, tick,
+                                heap task stacks, per-task TLS (UserLocal)
   src/main.c                    boot banner, kernel init, idle heartbeat
   tests/selftest.c              µITRON selftest (PASS/FAIL over UART)
   src/libc_min.c                freestanding memset/memcpy/strcpy/... (provided)
@@ -47,8 +49,8 @@ stack grows down from `_stack_top` = 0x83F00000.
 
 | region                  | use                                        |
 |-------------------------|--------------------------------------------|
-| 0x80F00000..            | image (code/rodata/data), .bss (kernel tables, port pools) |
-| stack pool (in .bss)    | 64 KiB bump allocator for task stacks (default/round-up 1024 B, 16-byte aligned) |
+| 0x80F00000..            | image (code/rodata/data/.tdata), .bss (kernel tables, port task table) |
+| _heap_start .. 0x83A00000 | freestanding heap (malloc): task stacks (16-aligned, min 1024 B), per-task TLS blocks, kernel/runtime allocations |
 | 0x83F00000 (down)       | boot/main-task stack                       |
 | MMIO                    | always kseg1 (`0xA0000000 | phys`), e.g. UART 0xB0030000, OST 0xB2000000 |
 
@@ -143,17 +145,34 @@ preemption, the whole selftest — can be executed:
 
 ```
 make QEMU=1 PLATFORM_STUBS=1 PLATFORM_STUB_DIR=/tmp/hontoh-rtos-stubs
-qemu-system-mipsel -M malta -m 256M -nographic -no-reboot \
+qemu-system-mipsel -M malta -cpu P5600 -m 256M -nographic -no-reboot \
     -kernel build/hontoh-rtos.elf
 ```
+
+`-cpu P5600` is needed for the full selftest (13 checks): P5600 implements
+CP0 UserLocal, so the per-task TLS checks run.  Without it (Malta's default
+24Kf has no UserLocal register) the selftest skips the two TLS checks and
+prints `SKIP tls ... (no UserLocal hw)` - 11 passed, 0 failed, result PASS.
 
 These stubs are temporary development aids and are never committed.
 
 ## Known limits
 
-* 16 port task contexts (slot 0 = main, 1 = idle, 2..15 = tasks) and a
-  64 KiB stack pool; `tron_port_spawn` returns NULL when exhausted.  The
-  kernel's 256-task namespace is far larger than needed here.
+* 128 port task contexts (slot 0 = main, 1 = idle, 2..127 = tasks);
+  task stacks come from the heap (`tron_port_spawn` returns NULL when the
+  heap or the slot table is exhausted).  Dead tasks' stacks and TLS blocks
+  are freed by the next trap or spawn (deferred reclaim - the exiting
+  stack is still in use until the eret).  The kernel's 256-task namespace
+  is larger than the port table by design.
+* Per-task TLS uses the MIPS32r2 local-exec model: the link script lays
+  out .tdata/.tbss and exports `_tls_start`/`_tls_filesz`/`_tls_memsz`;
+  each task gets a heap block copying .tdata and zero-filling the rest,
+  and the dispatcher writes CP0 UserLocal (reg 4 sel 2) = block + 0x7000
+  on every switch-in (the +0x7000 tprel bias is part of the MIPS TLS ABI).
+  rdhwr $29 requires HWREna bit 29; the whole path is validated by a
+  pattern round-trip at init and disabled on cores without UserLocal
+  (e.g. QEMU's Malta 24Kf/34Kf default CPU - use `-cpu P5600` there,
+  which implements it; the real X1600E does).
 * Round-robin timeslicing between equal-priority runnable tasks happens
   on tick; `tk_rot_rdq` relies on the same mechanism.
 * The tick is the only interrupt source; device drivers will extend

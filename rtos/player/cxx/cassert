@@ -1,0 +1,8 @@
+/* Minimal <cassert>. */
+
+#ifndef HONTOH_CXX_CASSERT
+#define HONTOH_CXX_CASSERT
+
+#include <assert.h>
+
+#endif /* HONTOH_CXX_CASSERT */

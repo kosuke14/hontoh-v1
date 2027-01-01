@@ -1,0 +1,193 @@
+/* Minimal <ostream> for the Hontoh RTOS player (Gearboy pass).
+ *
+ * write/tellp and the << operators Gearboy actually exercises (c-strings,
+ * std::string, int/unsigned with std::hex), all over the streambuf virtuals.
+ * No sentry/locale/facets: number formatting is plain decimal/hex. */
+
+#ifndef HONTOH_CXX_OSTREAM
+#define HONTOH_CXX_OSTREAM
+
+#include "ios"
+#include "streambuf"
+#include "string"
+
+namespace std
+{
+
+inline ios_base& hex(ios_base& s)
+{
+	s.setf(ios_base::hex, ios_base::basefield);
+	return s;
+}
+
+inline ios_base& dec(ios_base& s)
+{
+	s.setf(ios_base::dec, ios_base::basefield);
+	return s;
+}
+
+inline ios_base& oct(ios_base& s)
+{
+	s.setf(ios_base::oct, ios_base::basefield);
+	return s;
+}
+
+template <typename T>
+class basic_ostream : virtual public basic_ios<T>
+{
+public:
+	basic_ostream(basic_streambuf<T> *sb)
+	{
+		this->init(sb);
+	}
+
+	virtual ~basic_ostream()
+	{
+	}
+
+	basic_ostream& write(const char *s, streamsize count)
+	{
+		if (!this->good() || !this->m_sb)
+		{
+			this->setstate(ios_base::badbit);
+			return *this;
+		}
+		if (count > 0)
+		{
+			streamsize written = this->m_sb->sputn(s, count);
+			if (written != count)
+			{
+				this->m_gcount = 0;
+				this->setstate(ios_base::badbit);
+				return *this;
+			}
+		}
+		return *this;
+	}
+
+	streampos tellp()
+	{
+		if (!this->good() || !this->m_sb)
+			return streampos(-1);
+		return this->m_sb->pubseekoff(0, ios_base::cur, ios_base::out);
+	}
+
+	basic_ostream& flush()
+	{
+		if (this->good() && this->m_sb)
+			this->m_sb->pubsync();
+		return *this;
+	}
+
+	basic_ostream& put(char c)
+	{
+		return write(&c, 1);
+	}
+
+	basic_ostream& operator<<(const char *s)
+	{
+		if (!s)
+		{
+			this->setstate(ios_base::badbit);
+			return *this;
+		}
+		return write(s, (streamsize)strlen(s));
+	}
+
+	basic_ostream& operator<<(char c)
+	{
+		return write(&c, 1);
+	}
+
+	basic_ostream& operator<<(const basic_string& s)
+	{
+		return write(s.c_str(), (streamsize)s.length());
+	}
+
+	basic_ostream& operator<<(int value)
+	{
+		return write_integer(value < 0, (unsigned long long)(value < 0 ? -(long long)value : (long long)value), current_base());
+	}
+
+	basic_ostream& operator<<(unsigned int value)
+	{
+		return write_integer(false, (unsigned long long)value, current_base());
+	}
+
+	basic_ostream& operator<<(long value)
+	{
+		return write_integer(value < 0, (unsigned long long)(value < 0 ? -value : value), current_base());
+	}
+
+	basic_ostream& operator<<(unsigned long value)
+	{
+		return write_integer(false, (unsigned long long)value, current_base());
+	}
+
+	basic_ostream& operator<<(long long value)
+	{
+		return write_integer(value < 0, (unsigned long long)(value < 0 ? -value : value), current_base());
+	}
+
+	basic_ostream& operator<<(unsigned long long value)
+	{
+		return write_integer(false, value, current_base());
+	}
+
+	basic_ostream& operator<<(short value)
+	{
+		return *this << (int)value;
+	}
+
+	basic_ostream& operator<<(unsigned short value)
+	{
+		return *this << (unsigned int)value;
+	}
+
+	basic_ostream& operator<<(bool value)
+	{
+		return write(value ? "1" : "0", 1);
+	}
+
+	basic_ostream& operator<<(basic_ostream& (*manip)(basic_ostream&))
+	{
+		return manip(*this);
+	}
+
+	basic_ostream& operator<<(ios_base& (*manip)(ios_base&))
+	{
+		manip(*this);
+		return *this;
+	}
+
+private:
+	int current_base() const
+	{
+		if (this->flags() & ios_base::hex)
+			return 16;
+		if (this->flags() & ios_base::oct)
+			return 8;
+		return 10;
+	}
+
+	basic_ostream& write_integer(bool negative, unsigned long long value, int base)
+	{
+		char digits[80];
+		char *p = digits + sizeof(digits);
+		if (value == 0)
+			*--p = '0';
+		while (value != 0)
+		{
+			int digit = (int)(value % (unsigned long long)base);
+			value /= (unsigned long long)base;
+			*--p = (char)(digit < 10 ? ('0' + digit) : ('a' + digit - 10));
+		}
+		if (negative)
+			*--p = '-';
+		return write(p, (streamsize)(digits + sizeof(digits) - p));
+	}
+};
+
+}
+
+#endif /* HONTOH_CXX_OSTREAM */

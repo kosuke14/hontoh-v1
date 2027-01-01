@@ -38,7 +38,28 @@ struct tron_pthread {
 
 static struct tron_pthread g_main_handle;
 static volatile int g_main_ready;
+#ifdef HONTOH_RTOS
+/*
+ * Bare-metal image: there is no ELF TLS machinery (no .tdata/.tbss
+ * handling, no thread-pointer register setup) under -nostdlib, so the
+ * per-thread `__thread` cache becomes a per-µITRON-task slot table keyed
+ * by tk_get_tid().  Same semantics, no TP register needed: every reader
+ * here runs in task context and the trampoline installs its handle for
+ * its own task id.  The kernel supports MAX_TASKS (256) task objects.
+ */
+#define TRON_SELF_SLOTS 256
+static struct tron_pthread *g_self_slots[TRON_SELF_SLOTS];
+static struct tron_pthread *g_self_fallback;
+static struct tron_pthread **self_slot(void) {
+	ER id = tk_get_tid();
+	if (id >= 1 && id <= TRON_SELF_SLOTS)
+		return &g_self_slots[id - 1];
+	return &g_self_fallback;
+}
+#define g_self (*self_slot())
+#else
 static __thread struct tron_pthread *g_self;
+#endif
 static pthread_key_t g_next_key;
 static void (*g_key_dtor[TLS_KEYS])(void *);
 static volatile int g_key_lock;
@@ -683,6 +704,7 @@ int tron_pthread_setschedparam(pthread_t thread, int policy, const struct sched_
 	 * from it inherits the class too (which is how 1.0.10 starved the whole
 	 * Bluetooth stack). A request for it lands on SCHED_OTHER at nice 19
 	 * instead -- below everything else, still scheduled. */
+#ifndef HONTOH_RTOS
 	if (thread == self_handle()) {
 		struct sched_param kp;
 		memset(&kp, 0, sizeof(kp));
@@ -701,6 +723,7 @@ int tron_pthread_setschedparam(pthread_t thread, int policy, const struct sched_
 			return err ? err : EPERM;
 		}
 	}
+#endif /* !HONTOH_RTOS */
 	return 0;
 }
 int tron_pthread_getschedparam(pthread_t thread, int *policy, struct sched_param *param) {

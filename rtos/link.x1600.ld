@@ -65,6 +65,24 @@ SECTIONS
 		_edata = .;
 	} > ram
 
+	/* Thread-local storage template (per-task blocks are heap copies
+	 * built by the port from _tls_start/_tls_filesz/_tls_memsz).  .tbss
+	 * takes no file space and GNU ld does not advance the location
+	 * counter past it, so .bss below shares its virtual range - the
+	 * .tbss VMA itself is never accessed at run time. */
+	.tdata : AT(ADDR(.tdata) - 0x80000000) {
+		_tls_start = .;
+		*(.tdata .tdata.* .gnu.linkonce.td.*)
+	} > ram
+
+	.tbss : {
+		*(.tbss .tbss.* .gnu.linkonce.tb.*)
+		*(.tcommon)
+	} > ram
+
+	_tls_filesz = SIZEOF(.tdata);
+	_tls_memsz = SIZEOF(.tdata) + SIZEOF(.tbss);
+
 	.bss (NOLOAD) : {
 		_bss_start = .;
 		*(.sbss .sbss.*)

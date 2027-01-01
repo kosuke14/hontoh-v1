@@ -1,0 +1,297 @@
+/* Minimal std::vector for the Hontoh RTOS player (Gearboy pass). */
+
+#ifndef HONTOH_CXX_VECTOR
+#define HONTOH_CXX_VECTOR
+
+#include <stddef.h>
+#include <string.h>
+
+#include "new"
+#include "utility"
+
+namespace std
+{
+
+template <typename T>
+class vector
+{
+public:
+	typedef size_t size_type;
+	typedef T value_type;
+	typedef T *iterator;
+	typedef const T *const_iterator;
+	typedef T& reference;
+	typedef const T& const_reference;
+
+	vector() : m_data(0), m_size(0), m_cap(0)
+	{
+	}
+
+	explicit vector(size_type count) : m_data(0), m_size(0), m_cap(0)
+	{
+		resize(count);
+	}
+
+	vector(const vector& other) : m_data(0), m_size(0), m_cap(0)
+	{
+		assign_copy(other.m_data, other.m_size);
+	}
+
+	vector(vector&& other) : m_data(other.m_data), m_size(other.m_size), m_cap(other.m_cap)
+	{
+		other.m_data = 0;
+		other.m_size = 0;
+		other.m_cap = 0;
+	}
+
+	vector& operator=(const vector& other)
+	{
+		if (this != &other)
+		{
+			clear();
+			assign_copy(other.m_data, other.m_size);
+		}
+		return *this;
+	}
+
+	vector& operator=(vector&& other)
+	{
+		if (this != &other)
+		{
+			destroy_all();
+			operator delete(m_data, std::nothrow);
+			m_data = other.m_data;
+			m_size = other.m_size;
+			m_cap = other.m_cap;
+			other.m_data = 0;
+			other.m_size = 0;
+			other.m_cap = 0;
+		}
+		return *this;
+	}
+
+	~vector()
+	{
+		destroy_all();
+		operator delete(m_data, std::nothrow);
+	}
+
+	void push_back(const T& value)
+	{
+		grow(m_size + 1);
+		new (static_cast<void *>(m_data + m_size)) T(value);
+		m_size++;
+	}
+
+	void push_back(T&& value)
+	{
+		grow(m_size + 1);
+		new (static_cast<void *>(m_data + m_size)) T(std::move(value));
+		m_size++;
+	}
+
+	void pop_back()
+	{
+		m_size--;
+		(m_data + m_size)->~T();
+	}
+
+	reference front()
+	{
+		return m_data[0];
+	}
+
+	const_reference front() const
+	{
+		return m_data[0];
+	}
+
+	reference back()
+	{
+		return m_data[m_size - 1];
+	}
+
+	const_reference back() const
+	{
+		return m_data[m_size - 1];
+	}
+
+	reference operator[](size_type pos)
+	{
+		return m_data[pos];
+	}
+
+	const_reference operator[](size_type pos) const
+	{
+		return m_data[pos];
+	}
+
+	size_type size() const
+	{
+		return m_size;
+	}
+
+	bool empty() const
+	{
+		return m_size == 0;
+	}
+
+	size_type capacity() const
+	{
+		return m_cap;
+	}
+
+	void reserve(size_type requested)
+	{
+		if (requested <= m_cap)
+			return;
+		size_type new_cap = m_cap ? m_cap : 8;
+		while (new_cap < requested)
+			new_cap *= 2;
+		T *grown = (T *)operator new(new_cap * sizeof(T));
+		for (size_type i = 0; i < m_size; i++)
+			new (static_cast<void *>(grown + i)) T(std::move(m_data[i]));
+		destroy_all();
+		operator delete(m_data, std::nothrow);
+		m_data = grown;
+		m_cap = new_cap;
+	}
+
+	void resize(size_type count)
+	{
+		if (count > m_size)
+		{
+			grow(count);
+			for (size_type i = m_size; i < count; i++)
+				new (static_cast<void *>(m_data + i)) T();
+			m_size = count;
+		}
+		else if (count < m_size)
+		{
+			while (m_size > count)
+				pop_back();
+		}
+	}
+
+	void clear()
+	{
+		destroy_all();
+		m_size = 0;
+	}
+
+	iterator erase(iterator position)
+	{
+		size_type pos = (size_type)(position - m_data);
+		(m_data + pos)->~T();
+		for (size_type i = pos + 1; i < m_size; i++)
+		{
+			new (static_cast<void *>(m_data + i - 1)) T(std::move(m_data[i]));
+			(m_data + i)->~T();
+		}
+		m_size--;
+		return m_data + pos;
+	}
+
+	iterator insert(iterator position, const T& value)
+	{
+		size_type pos = (size_type)(position - m_data);
+		grow(m_size + 1);
+		for (size_type i = m_size; i > pos; i--)
+		{
+			new (static_cast<void *>(m_data + i)) T(std::move(m_data[i - 1]));
+			(m_data + i - 1)->~T();
+		}
+		new (static_cast<void *>(m_data + pos)) T(value);
+		m_size++;
+		return m_data + pos;
+	}
+
+	template <typename InputIt>
+	void insert(iterator position, InputIt first, InputIt last)
+	{
+		size_type count = 0;
+		for (InputIt it = first; it != last; ++it)
+			count++;
+		if (count == 0)
+			return;
+		size_type pos = (size_type)(position - m_data);
+		grow(m_size + count);
+		for (size_type i = m_size; i > pos; i--)
+		{
+			new (static_cast<void *>(m_data + i - 1 + count)) T(std::move(m_data[i - 1]));
+			(m_data + i - 1)->~T();
+		}
+		for (size_type i = 0; i < count; i++)
+			new (static_cast<void *>(m_data + pos + i)) T(*first++);
+		m_size += count;
+	}
+
+	T *data()
+	{
+		return m_data;
+	}
+
+	const T *data() const
+	{
+		return m_data;
+	}
+
+	iterator begin()
+	{
+		return m_data;
+	}
+
+	iterator end()
+	{
+		return m_data + m_size;
+	}
+
+	const_iterator begin() const
+	{
+		return m_data;
+	}
+
+	const_iterator end() const
+	{
+		return m_data + m_size;
+	}
+
+private:
+	T *m_data;
+	size_type m_size;
+	size_type m_cap;
+
+	void grow(size_type needed)
+	{
+		if (needed <= m_cap)
+			return;
+		size_type new_cap = m_cap ? m_cap : 8;
+		while (new_cap < needed)
+			new_cap *= 2;
+		T *grown = (T *)operator new(new_cap * sizeof(T));
+		for (size_type i = 0; i < m_size; i++)
+			new (static_cast<void *>(grown + i)) T(std::move(m_data[i]));
+		destroy_all();
+		operator delete(m_data, std::nothrow);
+		m_data = grown;
+		m_cap = new_cap;
+	}
+
+	void assign_copy(const T *values, size_type count)
+	{
+		grow(count);
+		for (size_type i = 0; i < count; i++)
+			new (static_cast<void *>(m_data + i)) T(values[i]);
+		m_size = count;
+	}
+
+	void destroy_all()
+	{
+		for (size_type i = 0; i < m_size; i++)
+			(m_data + i)->~T();
+	}
+};
+
+}
+
+#endif /* HONTOH_CXX_VECTOR */

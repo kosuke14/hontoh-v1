@@ -1,0 +1,645 @@
+/* Minimal std::string for the Hontoh RTOS player (Gearboy pass).
+ *
+ * Freestanding: no libstdc++.  Only the facilities sonix-player/src/gb uses
+ * are implemented, but their behaviour follows the standard (npos handling,
+ * longest-prefix comparisons, bounds-checked replaces).  Storage is a plain
+ * heap buffer through the runtime's operator new/delete; growth is amortised
+ * doubling, so string use in the emulation loop is allocation-light. */
+
+#ifndef HONTOH_CXX_STRING
+#define HONTOH_CXX_STRING
+
+#include <stddef.h>
+#include <string.h>
+
+#include "new"
+#include "utility"
+
+namespace std
+{
+
+class basic_string
+{
+public:
+	typedef size_t size_type;
+	typedef char value_type;
+	typedef char *iterator;
+	typedef char const *const_iterator;
+	static size_type const npos = static_cast<size_type>(-1);
+
+	basic_string() : m_data(0), m_len(0), m_cap(0)
+	{
+	}
+
+	basic_string(const char *str) : m_data(0), m_len(0), m_cap(0)
+	{
+		assign(str, str ? strlen(str) : 0);
+	}
+
+	basic_string(const char *str, size_type count) : m_data(0), m_len(0), m_cap(0)
+	{
+		assign(str, count);
+	}
+
+	basic_string(size_type count, char fill) : m_data(0), m_len(0), m_cap(0)
+	{
+		reserve(count);
+		memset(m_data, fill, count);
+		m_len = count;
+	}
+
+	basic_string(const basic_string& other) : m_data(0), m_len(0), m_cap(0)
+	{
+		assign(other.m_data, other.m_len);
+	}
+
+	basic_string(basic_string&& other) : m_data(other.m_data), m_len(other.m_len), m_cap(other.m_cap)
+	{
+		other.m_data = 0;
+		other.m_len = 0;
+		other.m_cap = 0;
+	}
+
+	~basic_string()
+	{
+		operator delete(m_data, std::nothrow);
+	}
+
+	basic_string& operator=(const basic_string& other)
+	{
+		if (this != &other)
+			assign(other.m_data, other.m_len);
+		return *this;
+	}
+
+	basic_string& operator=(basic_string&& other)
+	{
+		if (this != &other)
+		{
+			operator delete(m_data, std::nothrow);
+			m_data = other.m_data;
+			m_len = other.m_len;
+			m_cap = other.m_cap;
+			other.m_data = 0;
+			other.m_len = 0;
+			other.m_cap = 0;
+		}
+		return *this;
+	}
+
+	basic_string& operator=(const char *str)
+	{
+		assign(str, str ? strlen(str) : 0);
+		return *this;
+	}
+
+	basic_string& operator=(char c)
+	{
+		assign(&c, 1);
+		return *this;
+	}
+
+	basic_string& assign(const char *str)
+	{
+		return assign(str, str ? strlen(str) : 0);
+	}
+
+	basic_string& assign(const basic_string& other)
+	{
+		return assign(other.m_data, other.m_len);
+	}
+
+	basic_string& assign(const char *str, size_type count)
+	{
+		if (m_len > 0 && m_data && str && (str + count) > m_data && str < (m_data + m_cap))
+		{
+			/* self-assignment through substrings: copy out first */
+			char *copy = (char *)operator new(count + 1);
+			memcpy(copy, str, count);
+			copy[count] = '\0';
+			operator delete(m_data, std::nothrow);
+			m_data = copy;
+			m_len = count;
+			m_cap = count;
+			return *this;
+		}
+		reserve(count);
+		if (count > 0)
+			memcpy(m_data, str, count);
+		m_len = count;
+		if (m_data)
+			m_data[count] = '\0';
+		return *this;
+	}
+
+	basic_string& append(const basic_string& other)
+	{
+		return append(other.m_data, other.m_len);
+	}
+
+	basic_string& append(const char *str)
+	{
+		return append(str, str ? strlen(str) : 0);
+	}
+
+	basic_string& append(const char *str, size_type count)
+	{
+		if (count == 0)
+			return *this;
+		size_type old_len = m_len;
+		reserve(m_len + count);
+		memcpy(m_data + old_len, str, count);
+		m_len = old_len + count;
+		m_data[m_len] = '\0';
+		return *this;
+	}
+
+	basic_string& append(size_type count, char c)
+	{
+		size_type old_len = m_len;
+		reserve(m_len + count);
+		memset(m_data + old_len, c, count);
+		m_len = old_len + count;
+		m_data[m_len] = '\0';
+		return *this;
+	}
+
+	basic_string& operator+=(const basic_string& other)
+	{
+		return append(other);
+	}
+
+	basic_string& operator+=(const char *str)
+	{
+		return append(str);
+	}
+
+	basic_string& operator+=(char c)
+	{
+		return append(1, c);
+	}
+
+	void push_back(char c)
+	{
+		append(1, c);
+	}
+
+	basic_string& insert(size_type pos, const basic_string& other)
+	{
+		return replace_range(pos, 0, other.m_data, other.m_len);
+	}
+
+	basic_string& insert(size_type pos, const char *str)
+	{
+		return replace_range(pos, 0, str, str ? strlen(str) : 0);
+	}
+
+	basic_string& insert(size_type pos, size_type count, char c)
+	{
+		basic_string tmp(count, c);
+		return replace_range(pos, 0, tmp.m_data, tmp.m_len);
+	}
+
+	basic_string& erase(size_type pos = 0, size_type count = npos)
+	{
+		if (pos >= m_len)
+			return *this;
+		if (count > m_len - pos)
+			count = m_len - pos;
+		memmove(m_data + pos, m_data + pos + count, m_len - pos - count);
+		m_len -= count;
+		m_data[m_len] = '\0';
+		return *this;
+	}
+
+	iterator erase(iterator position)
+	{
+		size_type pos = (size_type)(position - m_data);
+		erase(pos, 1);
+		return m_data + pos;
+	}
+
+	basic_string& replace(size_type pos, size_type count, const char *str)
+	{
+		return replace_range(pos, pos >= m_len ? 0 : (count > m_len - pos ? m_len - pos : count), str, str ? strlen(str) : 0);
+	}
+
+	basic_string& replace(size_type pos, size_type count, const basic_string& other)
+	{
+		return replace_range(pos, pos >= m_len ? 0 : (count > m_len - pos ? m_len - pos : count), other.m_data, other.m_len);
+	}
+
+	basic_string substr(size_type pos = 0, size_type count = npos) const
+	{
+		if (pos >= m_len)
+			return basic_string();
+		if (count > m_len - pos)
+			count = m_len - pos;
+		return basic_string(m_data + pos, count);
+	}
+
+	size_type size() const
+	{
+		return m_len;
+	}
+
+	size_type length() const
+	{
+		return m_len;
+	}
+
+	bool empty() const
+	{
+		return m_len == 0;
+	}
+
+	size_type capacity() const
+	{
+		return m_cap;
+	}
+
+	void clear()
+	{
+		m_len = 0;
+		if (m_data)
+			m_data[0] = '\0';
+	}
+
+	void resize(size_type count, char fill = ' ')
+	{
+		if (count > m_len)
+			append(count - m_len, fill);
+		else if (count < m_len)
+		{
+			m_len = count;
+			if (m_data)
+				m_data[count] = '\0';
+		}
+	}
+
+	void reserve(size_type requested)
+	{
+		if (requested <= m_cap)
+			return;
+		size_type new_cap = m_cap ? m_cap : 16;
+		while (new_cap < requested)
+			new_cap *= 2;
+		char *grown = (char *)operator new(new_cap + 1, std::nothrow);
+		if (!grown)
+			grown = (char *)operator new(requested + 1); /* last resort: exact */
+		if (m_len > 0)
+			memcpy(grown, m_data, m_len);
+		operator delete(m_data, std::nothrow);
+		m_data = grown;
+		m_cap = new_cap;
+		m_data[m_len] = '\0';
+	}
+
+	const char *c_str() const
+	{
+		return m_data ? m_data : "";
+	}
+
+	const char *data() const
+	{
+		return m_data ? m_data : "";
+	}
+
+	char& operator[](size_type pos)
+	{
+		return m_data[pos];
+	}
+
+	char operator[](size_type pos) const
+	{
+		return m_data ? m_data[pos] : '\0';
+	}
+
+	int compare(const basic_string& other) const
+	{
+		return compare_str(m_data ? m_data : "", m_len, other.m_data ? other.m_data : "", other.m_len);
+	}
+
+	int compare(const char *str) const
+	{
+		return compare_str(m_data ? m_data : "", m_len, str ? str : "", str ? strlen(str) : 0);
+	}
+
+	size_type find(const basic_string& needle, size_type pos = 0) const
+	{
+		return find_str(needle.m_data, needle.m_len, pos);
+	}
+
+	size_type find(const char *needle, size_type pos = 0) const
+	{
+		return find_str(needle, needle ? strlen(needle) : 0, pos);
+	}
+
+	size_type find(char c, size_type pos = 0) const
+	{
+		return find_str(&c, 1, pos);
+	}
+
+	size_type rfind(const basic_string& needle, size_type pos = npos) const
+	{
+		return rfind_str(needle.m_data, needle.m_len, pos);
+	}
+
+	size_type rfind(const char *needle, size_type pos = npos) const
+	{
+		return rfind_str(needle, needle ? strlen(needle) : 0, pos);
+	}
+
+	size_type rfind(char c, size_type pos = npos) const
+	{
+		return rfind_str(&c, 1, pos);
+	}
+
+	size_type find_first_of(const basic_string& set, size_type pos = 0) const
+	{
+		return find_first_of_str(set.m_data, set.m_len, pos);
+	}
+
+	size_type find_first_of(const char *set, size_type pos = 0) const
+	{
+		return find_first_of_str(set, set ? strlen(set) : 0, pos);
+	}
+
+	size_type find_first_of(char c, size_type pos = 0) const
+	{
+		return find_first_of_str(&c, 1, pos);
+	}
+
+	size_type find_last_of(const basic_string& set, size_type pos = npos) const
+	{
+		return find_last_of_str(set.m_data, set.m_len, pos);
+	}
+
+	size_type find_last_of(const char *set, size_type pos = npos) const
+	{
+		return find_last_of_str(set, set ? strlen(set) : 0, pos);
+	}
+
+	size_type find_last_of(char c, size_type pos = npos) const
+	{
+		return find_last_of_str(&c, 1, pos);
+	}
+
+	iterator begin()
+	{
+		return m_data;
+	}
+
+	iterator end()
+	{
+		return m_data + m_len;
+	}
+
+	const_iterator begin() const
+	{
+		return m_data;
+	}
+
+	const_iterator end() const
+	{
+		return m_data + m_len;
+	}
+
+	void swap(basic_string& other)
+	{
+		char *d = m_data;
+		size_type l = m_len, c = m_cap;
+		m_data = other.m_data;
+		m_len = other.m_len;
+		m_cap = other.m_cap;
+		other.m_data = d;
+		other.m_len = l;
+		other.m_cap = c;
+	}
+
+private:
+	char *m_data;
+	size_type m_len;
+	size_type m_cap;
+
+	static int compare_str(const char *a, size_type alen, const char *b, size_type blen)
+	{
+		size_type common = alen < blen ? alen : blen;
+		int r = common ? memcmp(a, b, common) : 0;
+		if (r != 0)
+			return r < 0 ? -1 : 1;
+		if (alen == blen)
+			return 0;
+		return alen < blen ? -1 : 1;
+	}
+
+	static int char_in_set(char c, const char *set, size_type setlen)
+	{
+		for (size_type i = 0; i < setlen; i++)
+		{
+			if (set[i] == c)
+				return 1;
+		}
+		return 0;
+	}
+
+	size_type find_str(const char *needle, size_type nlen, size_type pos) const
+	{
+		if (nlen == 0)
+			return pos <= m_len ? pos : npos;
+		if (!m_data || nlen > m_len)
+			return npos;
+		for (size_type i = pos; i + nlen <= m_len; i++)
+		{
+			if (memcmp(m_data + i, needle, nlen) == 0)
+				return i;
+		}
+		return npos;
+	}
+
+	size_type rfind_str(const char *needle, size_type nlen, size_type pos) const
+	{
+		if (nlen == 0)
+			return pos < m_len ? pos : m_len;
+		if (!m_data || nlen > m_len)
+			return npos;
+		if (pos > m_len - nlen)
+			pos = m_len - nlen;
+		for (size_type i = pos + 1; i-- > 0;)
+		{
+			if (memcmp(m_data + i, needle, nlen) == 0)
+				return i;
+		}
+		return npos;
+	}
+
+	size_type find_first_of_str(const char *set, size_type setlen, size_type pos) const
+	{
+		if (!m_data || setlen == 0)
+			return npos;
+		for (size_type i = pos; i < m_len; i++)
+		{
+			if (char_in_set(m_data[i], set, setlen))
+				return i;
+		}
+		return npos;
+	}
+
+	size_type find_last_of_str(const char *set, size_type setlen, size_type pos) const
+	{
+		if (!m_data || setlen == 0)
+			return npos;
+		if (pos >= m_len)
+			pos = m_len - 1;
+		for (size_type i = pos + 1; i-- > 0;)
+		{
+			if (char_in_set(m_data[i], set, setlen))
+				return i;
+		}
+		return npos;
+	}
+
+	basic_string& replace_range(size_type pos, size_type erase_count, const char *str, size_type count)
+	{
+		if (pos > m_len)
+			pos = m_len;
+		if (erase_count > m_len - pos)
+			erase_count = m_len - pos;
+		size_type tail = m_len - pos - erase_count;
+		size_type new_len = pos + count + tail;
+		if (new_len <= m_cap && m_data)
+		{
+			/* fits in place; guard against overlap from self-replace */
+			if (str >= m_data && str < m_data + m_cap)
+			{
+				char *copy = (char *)operator new(count + 1);
+				memcpy(copy, str, count);
+				memmove(m_data + pos + count, m_data + pos + erase_count, tail);
+				memcpy(m_data + pos, copy, count);
+				operator delete(copy, std::nothrow);
+			}
+			else
+			{
+				memmove(m_data + pos + count, m_data + pos + erase_count, tail);
+				memcpy(m_data + pos, str, count);
+			}
+			m_len = new_len;
+			m_data[m_len] = '\0';
+			return *this;
+		}
+		char *grown = (char *)operator new(new_len + 1);
+		if (pos > 0)
+			memcpy(grown, m_data, pos);
+		memcpy(grown + pos, str, count);
+		if (tail > 0)
+			memcpy(grown + pos + count, m_data + pos + erase_count, tail);
+		grown[new_len] = '\0';
+		operator delete(m_data, std::nothrow);
+		m_data = grown;
+		m_len = new_len;
+		m_cap = new_len;
+		return *this;
+	}
+};
+
+typedef basic_string string;
+
+inline bool operator==(const basic_string& a, const basic_string& b)
+{
+	return a.compare(b) == 0;
+}
+
+inline bool operator==(const basic_string& a, const char *b)
+{
+	return a.compare(b) == 0;
+}
+
+inline bool operator==(const char *a, const basic_string& b)
+{
+	return b.compare(a) == 0;
+}
+
+inline bool operator!=(const basic_string& a, const basic_string& b)
+{
+	return a.compare(b) != 0;
+}
+
+inline bool operator!=(const basic_string& a, const char *b)
+{
+	return a.compare(b) != 0;
+}
+
+inline bool operator!=(const char *a, const basic_string& b)
+{
+	return b.compare(a) != 0;
+}
+
+inline bool operator<(const basic_string& a, const basic_string& b)
+{
+	return a.compare(b) < 0;
+}
+
+inline bool operator<(const basic_string& a, const char *b)
+{
+	return a.compare(b) < 0;
+}
+
+inline bool operator<(const char *a, const basic_string& b)
+{
+	return b.compare(a) > 0;
+}
+
+inline bool operator>(const basic_string& a, const basic_string& b)
+{
+	return a.compare(b) > 0;
+}
+
+inline bool operator<=(const basic_string& a, const basic_string& b)
+{
+	return a.compare(b) <= 0;
+}
+
+inline bool operator>=(const basic_string& a, const basic_string& b)
+{
+	return a.compare(b) >= 0;
+}
+
+inline basic_string operator+(const basic_string& a, const basic_string& b)
+{
+	basic_string r(a);
+	r.append(b);
+	return r;
+}
+
+inline basic_string operator+(const basic_string& a, const char *b)
+{
+	basic_string r(a);
+	r.append(b);
+	return r;
+}
+
+inline basic_string operator+(const char *a, const basic_string& b)
+{
+	basic_string r(a);
+	r.append(b);
+	return r;
+}
+
+inline basic_string operator+(const basic_string& a, char b)
+{
+	basic_string r(a);
+	r.append(1, b);
+	return r;
+}
+
+inline basic_string operator+(char a, const basic_string& b)
+{
+	basic_string r;
+	r.append(1, a);
+	r.append(b);
+	return r;
+}
+
+}
+
+#endif /* HONTOH_CXX_STRING */

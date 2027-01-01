@@ -1,0 +1,17 @@
+/* Minimal <cstddef>. */
+
+#ifndef HONTOH_CXX_CSTDDEF
+#define HONTOH_CXX_CSTDDEF
+
+#include <stddef.h>
+
+namespace std
+{
+
+using ::size_t;
+using ::ptrdiff_t;
+using ::nullptr_t;
+
+}
+
+#endif /* HONTOH_CXX_CSTDDEF */

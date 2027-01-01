@@ -99,6 +99,13 @@ int hontoh_fs_is_mounted(void);
  */
 char *hontoh_fs_get_data_root(char *buf, size_t size);
 
+/*
+ * Flush every open file back to the card: the sync(2) equivalent.  FatFs
+ * keeps no global write cache, so a per-file f_sync() covers everything
+ * dirty.  Used by the player glue (sync(), reboot()).
+ */
+int hontoh_fs_sync_all(void);
+
 /* ---- POSIX-like file API (implemented in rtos/src/fs/vfs.c) -------------- */
 
 int      open(const char *path, int flags, ...);

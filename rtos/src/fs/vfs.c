@@ -48,6 +48,39 @@ extern void free(void *ptr);
 /* Linux-compatible upper bound for a single read()/write() count. */
 #define VFS_IO_MAX 0x7ffff000u
 
+/* ---- Device layer hooks (rtos/player/glue_dev.c) ------------------------- */
+
+/*
+ * Special paths (/dev, /sys and /proc trees, plus the console descriptors
+ * 0..2) must never fall through to FatFs.  The player build provides the
+ * device layer in rtos/player/glue_dev.c; the foundation build (which has
+ * no glue) leaves these hooks unset and every dispatch below is skipped.
+ *
+ * Contract: each hook returns 1 when it handled the call (result in the out
+ * parameter, -1 with errno set on error) and 0 when the path or fd is not
+ * one of its devices, so the VFS falls through to the FatFs code paths.
+ * Device fds live at [VFS_DEV_FD_BASE, ...) and 0..2 is the UART console.
+ */
+#define VFS_DEV_FD_BASE 64
+
+extern int hontoh_dev_open(const char *path, int flags, int mode, int *out_fd)
+	__attribute__((weak));
+extern int hontoh_dev_close(int fd, int *rc) __attribute__((weak));
+extern int hontoh_dev_read(int fd, void *buf, size_t count, ssize_t *out)
+	__attribute__((weak));
+extern int hontoh_dev_write(int fd, const void *buf, size_t count, ssize_t *out)
+	__attribute__((weak));
+extern int hontoh_dev_lseek(int fd, off_t offset, int whence, off_t *out)
+	__attribute__((weak));
+extern int hontoh_dev_fsync(int fd, int *rc) __attribute__((weak));
+extern int hontoh_dev_fstat(int fd, struct stat *st) __attribute__((weak));
+extern int hontoh_dev_opendir(const char *path, void **out) __attribute__((weak));
+extern int hontoh_dev_readdir(void *dir, struct dirent **out) __attribute__((weak));
+extern int hontoh_dev_closedir(void *dir, int *rc) __attribute__((weak));
+extern int hontoh_dev_rewinddir(void *dir) __attribute__((weak));
+extern int hontoh_dev_dirfd(void *dir, int *out) __attribute__((weak));
+extern int hontoh_dev_fdopendir(int fd, void **out) __attribute__((weak));
+
 /* ---- File / directory tables -------------------------------------------- */
 
 struct vfs_file {
@@ -63,6 +96,8 @@ struct vfs_file {
 struct vfs_dir {
 	uint32_t magic;		/* VFS_DIR_MAGIC when in use                  */
 	uint8_t used;
+	uint8_t owned_fd_valid;	/* fdopendir(): close owned_fd on closedir    */
+	int owned_fd;		/* the fd the stream was created from         */
 	FF_DIR d;		/* FatFs directory object                     */
 	struct dirent ent;	/* stable storage returned by readdir()       */
 };
@@ -514,12 +549,31 @@ char *hontoh_fs_get_data_root(char *buf, size_t size)
 	return buf;
 }
 
+/*
+ * Flush every open file back to the card (the sync(2) equivalent).  FatFs
+ * keeps no global write cache; per-file f_sync() covers everything dirty.
+ * Used by the player glue's sync() and reboot() paths.
+ */
+int hontoh_fs_sync_all(void)
+{
+	int i;
+
+	vfs_lock();
+	for (i = 0; i < HONTOH_FS_MAX_FD; i++) {
+		if (g_files[i].used && !g_files[i].is_dir)
+			(void)f_sync(&g_files[i].fil);
+	}
+	vfs_unlock();
+	return 0;
+}
+
 /* ---- open / creat / close -------------------------------------------------- */
 
 int open(const char *path, int flags, ...)
 {
 	va_list ap;
 	int accmode, fd, is_dir = 0, append;
+	mode_t open_mode = 0;
 	BYTE famode;
 	char ff_path[HONTOH_FS_MAX_PATH];
 	FILINFO fno;
@@ -531,14 +585,21 @@ int open(const char *path, int flags, ...)
 		return -1;
 	}
 	if (flags & O_CREAT) {
-		mode_t mode;
-
 		va_start(ap, flags);
-		mode = va_arg(ap, mode_t);
+		open_mode = va_arg(ap, mode_t);
 		va_end(ap);
-		(void)mode;		/* FAT has no permission bits */
+		/* FAT has no permission bits; the value is only forwarded to
+		 * the device layer (which ignores it too). */
 	}
 	append = (flags & O_APPEND) != 0;
+
+	/* Virtual devices first: /dev, /sys and /proc never reach FatFs. */
+	if (hontoh_dev_open) {
+		int dev_fd = -1;
+
+		if (hontoh_dev_open(path, flags, (int)open_mode, &dev_fd) == 1)
+			return dev_fd;
+	}
 
 	vfs_lock();
 
@@ -643,6 +704,12 @@ int close(int fd)
 	struct vfs_file *f;
 	FRESULT res;
 
+	if (hontoh_dev_close) {
+		int rc = -1;
+
+		if (hontoh_dev_close(fd, &rc) == 1)
+			return rc;
+	}
 	vfs_lock();
 	f = vfs_fd_get(fd);
 	if (!f) {
@@ -671,6 +738,12 @@ ssize_t read(int fd, void *buf, size_t count)
 	if (!buf && count > 0) {
 		errno = EFAULT;
 		return -1;
+	}
+	if (hontoh_dev_read) {
+		ssize_t dev_ret = -1;
+
+		if (hontoh_dev_read(fd, buf, count, &dev_ret) == 1)
+			return dev_ret;
 	}
 	vfs_lock();
 	f = vfs_fd_get(fd);
@@ -712,6 +785,12 @@ ssize_t write(int fd, const void *buf, size_t count)
 	if (!buf && count > 0) {
 		errno = EFAULT;
 		return -1;
+	}
+	if (hontoh_dev_write) {
+		ssize_t dev_ret = -1;
+
+		if (hontoh_dev_write(fd, buf, count, &dev_ret) == 1)
+			return dev_ret;
 	}
 	vfs_lock();
 	f = vfs_fd_get(fd);
@@ -756,6 +835,12 @@ off_t lseek(int fd, off_t offset, int whence)
 	int64_t target;
 	FRESULT res;
 
+	if (hontoh_dev_lseek) {
+		off_t dev_ret = -1;
+
+		if (hontoh_dev_lseek(fd, offset, whence, &dev_ret) == 1)
+			return dev_ret;
+	}
 	vfs_lock();
 	f = vfs_fd_get(fd);
 	if (!f) {
@@ -810,6 +895,12 @@ int fsync(int fd)
 	struct vfs_file *f;
 	FRESULT res;
 
+	if (hontoh_dev_fsync) {
+		int rc = -1;
+
+		if (hontoh_dev_fsync(fd, &rc) == 1)
+			return rc;
+	}
 	vfs_lock();
 	f = vfs_fd_get(fd);
 	if (!f) {
@@ -897,6 +988,8 @@ int fstat(int fd, struct stat *st)
 	struct vfs_file *f;
 	FILINFO fno;
 
+	if (hontoh_dev_fstat && hontoh_dev_fstat(fd, st) == 1)
+		return 0;
 	vfs_lock();
 	f = vfs_fd_get(fd);
 	if (!f) {
@@ -1252,6 +1345,14 @@ DIR *opendir(const char *path)
 	FRESULT res;
 	int i;
 
+	/* Synthesized device directories (/dev, /proc, /sys trees). */
+	if (hontoh_dev_opendir) {
+		void *dev_dir = NULL;
+
+		if (hontoh_dev_opendir(path, &dev_dir) == 1)
+			return (DIR *)dev_dir;
+	}
+
 	vfs_lock();
 	if (!g_mounted) {
 		errno = ENODEV;
@@ -1296,6 +1397,15 @@ struct dirent *readdir(DIR *dir)
 	struct dirent *ent = NULL;
 
 	saved_errno = errno;
+
+	/* Device-synthesized streams first (their errno semantics match). */
+	if (hontoh_dev_readdir &&
+	    hontoh_dev_readdir(dir, &ent) == 1) {
+		if (ent)
+			errno = saved_errno;
+		return ent;
+	}
+
 	errno = 0;
 
 	vfs_lock();
@@ -1336,6 +1446,12 @@ int closedir(DIR *dir)
 	struct vfs_dir *sd;
 	FRESULT res;
 
+	if (hontoh_dev_closedir) {
+		int rc = -1;
+
+		if (hontoh_dev_closedir(dir, &rc) == 1)
+			return rc;
+	}
 	vfs_lock();
 	sd = vfs_dir_get(dir);
 	if (!sd) {
@@ -1345,6 +1461,109 @@ int closedir(DIR *dir)
 	res = f_closedir(&sd->d);
 	sd->magic = 0;
 	sd->used = 0;
+	if (res == FR_OK && sd->owned_fd_valid) {
+		/* fdopendir(): POSIX says closedir() closes the fd.  close()
+		 * re-enters the recursive VFS mutex, which is safe. */
+		int owned = sd->owned_fd;
+
+		vfs_unlock();
+		return close(owned);
+	}
 	vfs_unlock();
 	return vfs_fresult(res);
+}
+
+/* rewinddir(): the FatFs directory read pointer restarts from the top
+ * (f_readdir with a NULL entry).  Previously unresolved in the player. */
+void rewinddir(DIR *dir)
+{
+	if (hontoh_dev_rewinddir &&
+	    hontoh_dev_rewinddir(dir) == 1)
+		return;
+
+	vfs_lock();
+	{
+		struct vfs_dir *sd = vfs_dir_get(dir);
+
+		if (sd)
+			(void)f_readdir(&sd->d, NULL);
+	}
+	vfs_unlock();
+}
+
+/* dirfd(): the descriptor a directory stream was fdopendir()ed from.
+ * Streams made with opendir() have no user-visible descriptor here. */
+int dirfd(DIR *dir)
+{
+	int out = -1;
+
+	if (hontoh_dev_dirfd && hontoh_dev_dirfd(dir, &out) == 1)
+		return out;
+
+	vfs_lock();
+	{
+		struct vfs_dir *sd = vfs_dir_get(dir);
+
+		if (sd && sd->owned_fd_valid) {
+			out = sd->owned_fd;
+		} else {
+			errno = ENOTSUP;
+			out = -1;
+		}
+	}
+	vfs_unlock();
+	return out;
+}
+
+/* fdopendir(): wrap an open directory descriptor without consuming it.
+ * closedir() on the returned stream closes the descriptor (POSIX). */
+DIR *fdopendir(int fd)
+{
+	struct vfs_file *f;
+	struct vfs_dir *sd = NULL;
+	FRESULT res;
+	int i;
+
+	if (hontoh_dev_fdopendir) {
+		void *dev_dir = NULL;
+
+		if (hontoh_dev_fdopendir(fd, &dev_dir) == 1)
+			return (DIR *)dev_dir;
+	}
+
+	vfs_lock();
+	f = vfs_fd_get(fd);
+	if (!f) {
+		vfs_unlock();
+		return NULL;
+	}
+	if (!f->is_dir) {
+		errno = ENOTDIR;
+		vfs_unlock();
+		return NULL;
+	}
+	for (i = 0; i < (int)(sizeof(g_dirs) / sizeof(g_dirs[0])); i++) {
+		if (!g_dirs[i].used) {
+			sd = &g_dirs[i];
+			break;
+		}
+	}
+	if (!sd) {
+		errno = EMFILE;
+		vfs_unlock();
+		return NULL;
+	}
+	memset(sd, 0, sizeof(*sd));
+	res = f_opendir(&sd->d, vfs_ff_is_root(f->ffpath) ? "0:/" : f->ffpath);
+	if (res != FR_OK) {
+		vfs_fresult(res);
+		vfs_unlock();
+		return NULL;
+	}
+	sd->magic = VFS_DIR_MAGIC;
+	sd->used = 1;
+	sd->owned_fd_valid = 1;
+	sd->owned_fd = fd;
+	vfs_unlock();
+	return (DIR *)sd;
 }

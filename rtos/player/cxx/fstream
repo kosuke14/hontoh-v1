@@ -1,0 +1,235 @@
+/* Minimal <fstream> for the Hontoh RTOS player (Gearboy pass).
+ *
+ * basic_ifstream/basic_ofstream over the C stdio FILE* of the glue layer
+ * (real FatFs-backed streams), through a small stdio_streambuf so the
+ * base-class read/write/seek/tell path works when Gearboy hands a
+ * ofstream&/ifstream& to SaveState(std::ostream&)/LoadState(std::istream&). */
+
+#ifndef HONTOH_CXX_FSTREAM
+#define HONTOH_CXX_FSTREAM
+
+#include <stdio.h>
+#include <string.h>
+
+#include "istream"
+#include "ostream"
+
+namespace std
+{
+
+class stdio_streambuf : public basic_streambuf<char>
+{
+public:
+	explicit stdio_streambuf(FILE *f = 0) : m_file(f)
+	{
+	}
+
+	void attach(FILE *f)
+	{
+		m_file = f;
+	}
+
+protected:
+	streamsize xsputn(const char *s, streamsize count) override
+	{
+		if (!m_file || count <= 0)
+			return 0;
+		return (streamsize)fwrite(s, 1, (size_t)count, m_file);
+	}
+
+	streamsize xsgetn(char *s, streamsize count) override
+	{
+		if (!m_file || count <= 0)
+			return 0;
+		return (streamsize)fread(s, 1, (size_t)count, m_file);
+	}
+
+	pos_type seekoff(off_type off, ios_base::seekdir dir, ios_base::openmode mode) override
+	{
+		if (!m_file)
+			return pos_type(off_type(-1));
+		if (mode & ios_base::out)
+		{
+			/* put position: only absolute/relative seeks on a FILE* */
+			if (fflush(m_file) != 0)
+				return pos_type(off_type(-1));
+		}
+		int whence = (dir == ios_base::beg) ? SEEK_SET : ((dir == ios_base::cur) ? SEEK_CUR : SEEK_END);
+		if (fseek(m_file, (long)off, whence) != 0)
+			return pos_type(off_type(-1));
+		long pos = ftell(m_file);
+		if (pos < 0)
+			return pos_type(off_type(-1));
+		return pos_type((off_type)pos);
+	}
+
+	pos_type seekpos(pos_type pos, ios_base::openmode mode) override
+	{
+		return seekoff((off_type)pos, ios_base::beg, mode);
+	}
+
+	int sync() override
+	{
+		if (!m_file)
+			return -1;
+		return fflush(m_file) == 0 ? 0 : -1;
+	}
+
+private:
+	FILE *m_file;
+};
+
+template <typename T>
+class basic_ofstream : public basic_ostream<T>
+{
+public:
+	basic_ofstream() : basic_ostream<T>(&m_buf), m_file(0)
+	{
+		m_buf.attach(0);
+	}
+
+	basic_ofstream(const char *path, ios_base::openmode mode = ios_base::out) :
+		basic_ostream<T>(&m_buf),
+		m_file(0)
+	{
+		m_buf.attach(0);
+		open(path, mode);
+	}
+
+	virtual ~basic_ofstream()
+	{
+		close();
+	}
+
+	void open(const char *path, ios_base::openmode mode = ios_base::out)
+	{
+		close();
+		if (!path || !path[0])
+		{
+			this->setstate(ios_base::failbit);
+			return;
+		}
+		char cmode[4];
+		build_mode(cmode, mode, 1);
+		m_file = fopen(path, cmode);
+		m_buf.attach(m_file);
+		if (!m_file)
+			this->setstate(ios_base::failbit);
+	}
+
+	bool is_open() const
+	{
+		return m_file != 0;
+	}
+
+	void close()
+	{
+		if (m_file)
+		{
+			int failed = fclose(m_file) != 0;
+			m_file = 0;
+			m_buf.attach(0);
+			this->m_sb = &m_buf;
+			if (failed)
+				this->setstate(ios_base::failbit);
+		}
+	}
+
+private:
+	stdio_streambuf m_buf;
+	FILE *m_file;
+
+	static void build_mode(char *out, ios_base::openmode mode, int writable)
+	{
+		int i = 0;
+		if (!writable)
+		{
+			out[i++] = 'r';
+		}
+		else if (mode & ios_base::app)
+		{
+			out[i++] = 'a';
+		}
+		else if ((mode & ios_base::in) && (mode & ios_base::out))
+		{
+			out[i++] = 'r';
+			out[i++] = '+';
+		}
+		else
+		{
+			/* ofstream with out (trunc implied, as upstream "w") */
+			out[i++] = 'w';
+		}
+		if (mode & ios_base::binary)
+			out[i++] = 'b';
+		out[i] = '\0';
+	}
+};
+
+template <typename T>
+class basic_ifstream : public basic_istream<T>
+{
+public:
+	basic_ifstream() : basic_istream<T>(&m_buf), m_file(0)
+	{
+		m_buf.attach(0);
+	}
+
+	basic_ifstream(const char *path, ios_base::openmode mode = ios_base::in) :
+		basic_istream<T>(&m_buf),
+		m_file(0)
+	{
+		m_buf.attach(0);
+		open(path, mode);
+	}
+
+	virtual ~basic_ifstream()
+	{
+		close();
+	}
+
+	void open(const char *path, ios_base::openmode mode = ios_base::in)
+	{
+		close();
+		if (!path || !path[0])
+		{
+			this->setstate(ios_base::failbit);
+			return;
+		}
+		char cmode[4];
+		(void)mode;
+		cmode[0] = 'r';
+		cmode[1] = 'b';
+		cmode[2] = '\0';
+		m_file = fopen(path, cmode);
+		m_buf.attach(m_file);
+		if (!m_file)
+			this->setstate(ios_base::failbit);
+	}
+
+	bool is_open() const
+	{
+		return m_file != 0;
+	}
+
+	void close()
+	{
+		if (m_file)
+		{
+			m_file = 0;
+			m_buf.attach(0);
+			this->m_sb = &m_buf;
+		}
+	}
+
+private:
+	stdio_streambuf m_buf;
+	FILE *m_file;
+};
+
+typedef basic_ofstream<char> ofstream;
+typedef basic_ifstream<char> ifstream;
+
+}
+
+#endif /* HONTOH_CXX_FSTREAM */

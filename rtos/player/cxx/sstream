@@ -1,0 +1,154 @@
+/* Minimal <sstream> for the Hontoh RTOS player (Gearboy pass).
+ *
+ * basic_stringstream over one std::string, with independent get/put
+ * positions over the same data (as upstream's in|out stringbuf): Gearboy
+ * writes RAM into a stringstream, seeks the get side to the end, tells and
+ * reads it back through LoadRam(std::istream&, int). */
+
+#ifndef HONTOH_CXX_SSTREAM
+#define HONTOH_CXX_SSTREAM
+
+#include "istream"
+#include "ostream"
+#include "string"
+
+namespace std
+{
+
+template <typename T>
+class basic_stringbuf : public basic_streambuf<T>
+{
+public:
+	basic_stringbuf() : m_gpos(0), m_ppos(0)
+	{
+	}
+
+	basic_string str() const
+	{
+		return m_data;
+	}
+
+	void str(const basic_string& s)
+	{
+		m_data = s;
+		m_gpos = 0;
+		m_ppos = 0;
+	}
+
+protected:
+	streamsize xsputn(const char *s, streamsize count) override
+	{
+		if (count <= 0)
+			return 0;
+		m_data.append(s, (size_t)count);
+		m_ppos = (long long)m_data.length();
+		/* keep the get view consistent with the new data */
+		m_gpos = clamp(m_gpos);
+		return count;
+	}
+
+	streamsize xsgetn(char *s, streamsize count) override
+	{
+		if (count <= 0 || m_gpos >= (long long)m_data.length())
+			return 0;
+		size_t available = m_data.length() - (size_t)m_gpos;
+		size_t take = (size_t)count < available ? (size_t)count : available;
+		memcpy(s, m_data.c_str() + m_gpos, take);
+		m_gpos += (long long)take;
+		return (streamsize)take;
+	}
+
+	streampos seekoff(streamoff off, ios_base::seekdir dir, ios_base::openmode mode) override
+	{
+		long long size = (long long)m_data.length();
+		if (mode & ios_base::out)
+		{
+			long long base = (dir == ios_base::beg) ? 0 : ((dir == ios_base::cur) ? m_ppos : size);
+			long long next = base + off;
+			if (next < 0 || next > size)
+				return streampos(-1);
+			m_ppos = next;
+		}
+		if (mode & ios_base::in)
+		{
+			long long base = (dir == ios_base::beg) ? 0 : ((dir == ios_base::cur) ? m_gpos : size);
+			long long next = base + off;
+			if (next < 0 || next > size)
+				return streampos(-1);
+			m_gpos = next;
+		}
+		if (mode & ios_base::out)
+			return streampos(m_ppos);
+		return streampos(m_gpos);
+	}
+
+	streampos seekpos(streampos pos, ios_base::openmode mode) override
+	{
+		return seekoff((streamoff)pos, ios_base::beg, mode);
+	}
+
+private:
+	basic_string m_data;
+	long long m_gpos;
+	long long m_ppos;
+
+	long long clamp(long long pos)
+	{
+		long long size = (long long)m_data.length();
+		if (pos < 0)
+			return 0;
+		if (pos > size)
+			return size;
+		return pos;
+	}
+};
+
+template <typename T>
+class basic_iostream : public basic_istream<T>, public basic_ostream<T>
+{
+public:
+	basic_iostream(basic_streambuf<T> *sb) :
+		basic_istream<T>(sb),
+		basic_ostream<T>(sb)
+	{
+	}
+
+	virtual ~basic_iostream()
+	{
+	}
+};
+
+template <typename T>
+class basic_stringstream : public basic_iostream<T>
+{
+public:
+	basic_stringstream() :
+		basic_iostream<T>(&m_buf),
+		m_buf()
+	{
+	}
+
+	virtual ~basic_stringstream()
+	{
+	}
+
+	basic_string str() const
+	{
+		return m_buf.str();
+	}
+
+	void str(const basic_string& s)
+	{
+		m_buf.str(s);
+	}
+
+private:
+	basic_stringbuf<T> m_buf;
+};
+
+typedef basic_stringbuf<char> stringbuf;
+typedef basic_stringstream<char> stringstream;
+
+}
+
+#endif /* HONTOH_CXX_SSTREAM */

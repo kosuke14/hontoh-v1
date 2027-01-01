@@ -1,0 +1,190 @@
+/* Minimal <streambuf> for the Hontoh RTOS player (Gearboy pass).
+ *
+ * Carries the protected area-pointer API and the virtual hooks that
+ * src/gb/core/memory_stream.h overrides, with no locale machinery. */
+
+#ifndef HONTOH_CXX_STREAMBUF
+#define HONTOH_CXX_STREAMBUF
+
+#include <stdio.h> /* EOF */
+
+#include "iosfwd"
+
+namespace std
+{
+
+template <typename T>
+class basic_streambuf
+{
+public:
+	typedef T char_type;
+	typedef int int_type;
+	typedef streampos pos_type;
+	typedef streamoff off_type;
+
+	basic_streambuf() :
+		m_in_begin(0),
+		m_in_next(0),
+		m_in_end(0),
+		m_out_begin(0),
+		m_out_next(0),
+		m_out_end(0)
+	{
+	}
+
+	virtual ~basic_streambuf()
+	{
+	}
+
+	streamsize sputn(const char *s, streamsize count)
+	{
+		return xsputn(s, count);
+	}
+
+	streamsize sgetn(char *s, streamsize count)
+	{
+		return xsgetn(s, count);
+	}
+
+protected:
+	/* get area */
+	char_type *eback() const
+	{
+		return m_in_begin;
+	}
+
+	char_type *gptr() const
+	{
+		return m_in_next;
+	}
+
+	char_type *egptr() const
+	{
+		return m_in_end;
+	}
+
+	void gbump(int count)
+	{
+		m_in_next += count;
+	}
+
+	void setg(char_type *begin, char_type *next, char_type *end)
+	{
+		m_in_begin = begin;
+		m_in_next = next;
+		m_in_end = end;
+	}
+
+	/* put area */
+	char_type *pbase() const
+	{
+		return m_out_begin;
+	}
+
+	char_type *pptr() const
+	{
+		return m_out_next;
+	}
+
+	char_type *epptr() const
+	{
+		return m_out_end;
+	}
+
+	void pbump(int count)
+	{
+		m_out_next += count;
+	}
+
+	void setp(char_type *begin, char_type *end)
+	{
+		m_out_begin = begin;
+		m_out_next = begin;
+		m_out_end = end;
+	}
+
+	/* virtual hooks, upstream defaults */
+	virtual int_type underflow()
+	{
+		return EOF;
+	}
+
+	virtual int_type uflow()
+	{
+		return EOF;
+	}
+
+	virtual int_type overflow(int_type)
+	{
+		return EOF;
+	}
+
+	virtual int_type pbackfail(int_type)
+	{
+		return EOF;
+	}
+
+	virtual streamsize xsputn(const char *, streamsize)
+	{
+		return 0;
+	}
+
+	virtual streamsize xsgetn(char *, streamsize)
+	{
+		return 0;
+	}
+
+	virtual pos_type seekoff(off_type, ios_base::seekdir, ios_base::openmode)
+	{
+		return pos_type(off_type(-1));
+	}
+
+	virtual pos_type seekpos(pos_type, ios_base::openmode)
+	{
+		return pos_type(off_type(-1));
+	}
+
+	virtual basic_streambuf *setbuf(char_type *, streamsize)
+	{
+		return this;
+	}
+
+	virtual streamsize showmanyc()
+	{
+		return 0;
+	}
+
+	virtual int sync()
+	{
+		return 0;
+	}
+
+public:
+	/* public forwarding of the seek hooks (tellg/tellp path) */
+	pos_type pubseekoff(off_type off, ios_base::seekdir dir, ios_base::openmode mode)
+	{
+		return seekoff(off, dir, mode);
+	}
+
+	pos_type pubseekpos(pos_type pos, ios_base::openmode mode)
+	{
+		return seekpos(pos, mode);
+	}
+
+	int pubsync()
+	{
+		return sync();
+	}
+
+private:
+	char_type *m_in_begin;
+	char_type *m_in_next;
+	char_type *m_in_end;
+	char_type *m_out_begin;
+	char_type *m_out_next;
+	char_type *m_out_end;
+};
+
+}
+
+#endif /* HONTOH_CXX_STREAMBUF */

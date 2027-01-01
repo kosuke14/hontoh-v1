@@ -1,0 +1,24 @@
+/* Minimal <iostream> for the Hontoh RTOS player (Gearboy pass).
+ *
+ * The standard console objects are declared but not defined: src/gb includes
+ * <iostream> (through definitions.h) without using the console streams, and
+ * a bare-metal image has no console behind them.  If a future use appears,
+ * the link will say so instead of silently swallowing bytes. */
+
+#ifndef HONTOH_CXX_IOSTREAM
+#define HONTOH_CXX_IOSTREAM
+
+#include "istream"
+#include "ostream"
+
+namespace std
+{
+
+extern istream cin;
+extern ostream cout;
+extern ostream cerr;
+extern ostream clog;
+
+}
+
+#endif /* HONTOH_CXX_IOSTREAM */
