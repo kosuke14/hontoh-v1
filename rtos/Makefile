@@ -71,11 +71,14 @@ else
 PLATFORM_OBJS := $(patsubst $(RTOS)/src/platform/%.c,$(BUILD)/rtos/src/platform/%.o,$(PLATFORM_SRCS))
 endif
 
+RUNTIME_SRCS := $(sort $(wildcard $(RTOS)/src/runtime/*.c))
+
 SRCS_C  := $(REPO)/kernel/src/tron_kernel.c \
 	   $(RTOS)/src/libc_min.c \
 	   $(RTOS)/src/port/tron_port_x1600.c \
 	   $(RTOS)/src/main.c \
-	   $(RTOS)/tests/selftest.c
+	   $(RTOS)/tests/selftest.c \
+	   $(RUNTIME_SRCS)
 SRCS_S  := $(RTOS)/src/startup.S \
 	   $(RTOS)/src/vector.S
 
@@ -161,7 +164,7 @@ check: $(ELF)
 	 test "$$undef" = "0" && echo "no undefined symbols OK" \
 	   || { $(NM) -u $(ELF); echo "BAD: undefined symbols above"; exit 1; }
 	@echo "== no POSIX/Linux symbols in symbol table =="
-	@if $(NM) $(ELF) | grep -E 'pthread_|syscall\b|socket|mmap|printf|dlopen|clock_gettime|nanosleep|\bfork\b|__libc|__gmon' ; then \
+	@if $(NM) $(ELF) | grep -E 'pthread_|syscall\b|socket|mmap|dlopen|clock_gettime|nanosleep|\bfork\b|__libc|__gmon|__syscall|/dev/|/proc/' ; then \
 	   echo "BAD: POSIX/Linux symbols present"; exit 1; \
 	 else echo "no POSIX/Linux symbols OK"; fi
 	@echo "== vector page placement =="

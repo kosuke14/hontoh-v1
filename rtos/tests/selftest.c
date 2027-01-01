@@ -26,6 +26,7 @@
 #include "hontoh/platform.h"
 
 #include <stdint.h>
+#include <stddef.h>
 
 void con_puts(const char *s);
 void con_putc(char c);
@@ -310,6 +311,64 @@ static void test_wup(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* 8. freestanding runtime: heap + printf + string helpers              */
+/* ------------------------------------------------------------------ */
+void *malloc(size_t n);
+void free(void *p);
+void *calloc(size_t n, size_t sz);
+void *realloc(void *p, size_t n);
+int snprintf(char *buf, size_t cap, const char *fmt, ...);
+size_t strlen(const char *s);
+int strcmp(const char *a, const char *b);
+
+static void test_runtime(void)
+{
+	char buf[64];
+	void *a, *b, *c;
+	int ok = 1;
+
+	a = malloc(1234);
+	b = calloc(16, 16);
+	c = malloc(777);
+	if (!a || !b || !c) {
+		report("runtime heap alloc", 0);
+		return;
+	}
+	/* calloc memory must be zeroed. */
+	{
+		unsigned char *p = (unsigned char *)b;
+		for (int i = 0; i < 256; i++)
+			if (p[i] != 0) ok = 0;
+	}
+	{
+		unsigned char *p = (unsigned char *)a;
+		for (int i = 0; i < 1234; i++)
+			p[i] = (unsigned char)(i & 0xff);
+	}
+	free(b);
+	free(a);
+	/* realloc to larger must preserve old contents. */
+	{
+		unsigned char *q;
+		for (int i = 0; i < 777; i++)
+			((unsigned char *)c)[i] = (unsigned char)(i & 0xff);
+		q = realloc(c, 4096);
+		if (!q) {
+			ok = 0;
+		} else {
+			for (int i = 0; i < 777; i++)
+				if (q[i] != (unsigned char)(i & 0xff)) ok = 0;
+			free(q);
+		}
+	}
+	snprintf(buf, sizeof(buf), "%s %d %u %x %c", "rtos", -42, 1000u,
+		 0xbeefu, 'Z');
+	if (strcmp(buf, "rtos -42 1000 beef Z") != 0 || strlen(buf) != 20)
+		ok = 0;
+	report("runtime heap/printf", ok);
+}
+
+/* ------------------------------------------------------------------ */
 void selftest_run(void)
 {
 	con_puts("--- µITRON selftest ---\n");
@@ -320,6 +379,7 @@ void selftest_run(void)
 	test_eventflag();
 	test_mutex_pi();
 	test_wup();
+	test_runtime();
 
 	con_puts("--- selftest: ");
 	con_put_dec((uint64_t)g_pass);

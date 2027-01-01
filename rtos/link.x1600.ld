@@ -26,7 +26,7 @@ ENTRY(_start)
  * either way); ELF-based loaders (QEMU) get correct p_paddr values. */
 MEMORY
 {
-	ram (rwx)     : ORIGIN = 0x80F00000, LENGTH = 0x100000
+	ram (rwx)     : ORIGIN = 0x80F00000, LENGTH = 0x1000000
 }
 
 _stack_top = 0x83F00000;
@@ -76,6 +76,12 @@ SECTIONS
 
 	. = ALIGN(8);
 	_end = .;
+
+	/* Dynamic heap for the freestanding runtime: starts right after the
+	 * image (.bss included) and grows up to 0x83A00000, leaving 5 MiB
+	 * below _stack_top (0x83F00000) for the boot/main stack. */
+	_heap_start = ALIGN(_end, 16);
+	_heap_end = 0x83A00000;
 
 	/* $gp is unused for addressing (-G0 -mno-abicalls) but the ABI still
 	 * expects a sane value in the callee-saved register. */

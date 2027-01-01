@@ -70,6 +70,3 @@ int strncmp(const char *a, const char *b, size_t n) {
 	while (n && *a && *a == *b) { a++; b++; n--; }
 	return n ? (int)(unsigned char)*a - (int)(unsigned char)*b : 0;
 }
-
-void *malloc(size_t size) { (void)size; return NULL; }
-void free(void *ptr) { (void)ptr; }
