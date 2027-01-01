@@ -1537,7 +1537,7 @@ static uint32_t status_poll_period_ms(void) {
 
 static void *wifi_worker(void *arg) {
 	(void)arg;
-	thread_be_background("wifi");
+	thread_be_low_priority("wifi");
 
 	uint32_t last_poll = 0;
 

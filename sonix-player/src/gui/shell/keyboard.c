@@ -394,14 +394,29 @@ static void kb_layouts_cb(lv_event_t *e) {
 
 // Repaints the letter caps and the shift key for the current mode.
 static void kb_refresh_caps(keyboard_t *kb) {
+	// Repaint only caps that actually changed: kb_refresh_caps() runs on every
+	// shift tap and theme refresh, and re-setting text on all thirty keys
+	// invalidates every label and forces a full layout even when the cap is
+	// identical (digits, symbols, or the panel that is hidden).
 	for (int i = 0; i < kb->key_count; i++) {
-		lv_label_set_text(kb->letter_label[i], kb_key_text(kb, kb->key_row[i], kb->key_col[i]));
+		const char *cap = kb_key_text(kb, kb->key_row[i], kb->key_col[i]);
+		if (strcmp(lv_label_get_text(kb->letter_label[i]), cap) != 0) {
+			lv_label_set_text(kb->letter_label[i], cap);
+		}
 	}
-	lv_label_set_text(kb->mode_label, kb->symbols ? "abc" : "123");
+	{
+		const char *mode = kb->symbols ? "abc" : "123";
+		if (strcmp(lv_label_get_text(kb->mode_label), mode) != 0) {
+			lv_label_set_text(kb->mode_label, mode);
+		}
+	}
 
 	// Shift wears the caps-lock icon while caps lock is on (set by a fast
 	// double tap), on both keyboards.
-	lv_image_set_src(kb->shift_icon, kb->caps ? &icon_caps_lock : &icon_shift);
+	const lv_image_dsc_t *shift_icon = kb->caps ? &icon_caps_lock : &icon_shift;
+	if (lv_image_get_src(kb->shift_icon) != shift_icon) {
+		lv_image_set_src(kb->shift_icon, shift_icon);
+	}
 	if (kb->symbols ? kb->symbols2 : kb->shift) {
 		lv_obj_set_style_bg_color(kb->shift_btn, theme()->accent, 0);
 		lv_obj_set_style_bg_opa(kb->shift_btn, LV_OPA_COVER, 0);
@@ -439,13 +454,20 @@ static void kb_refresh_caps(keyboard_t *kb) {
 				snprintf(cap + at, sizeof(cap) - at, "%s", kb_t9_step(kb, i, c));
 			}
 		}
-		lv_label_set_text(kb->t9_label[i], cap);
+		if (strcmp(lv_label_get_text(kb->t9_label[i]), cap) != 0) {
+			lv_label_set_text(kb->t9_label[i], cap);
+		}
 	}
 	if (kb->t9_mode_label) {
-		lv_label_set_text(kb->t9_mode_label, kb->t9_numbers ? "abc" : "123");
+		const char *mode = kb->t9_numbers ? "abc" : "123";
+		if (strcmp(lv_label_get_text(kb->t9_mode_label), mode) != 0) {
+			lv_label_set_text(kb->t9_mode_label, mode);
+		}
 	}
 	if (kb->t9_shift_btn && kb->t9_shift_icon) {
-		lv_image_set_src(kb->t9_shift_icon, kb->caps ? &icon_caps_lock : &icon_shift);
+		if (lv_image_get_src(kb->t9_shift_icon) != shift_icon) {
+			lv_image_set_src(kb->t9_shift_icon, shift_icon);
+		}
 		// In number mode shift turns to the second symbol set; the 0 is on 9.
 		if (kb->t9_numbers ? kb->symbols2 : kb->shift) {
 			lv_obj_set_style_bg_color(kb->t9_shift_btn, theme()->accent, 0);
@@ -927,6 +949,13 @@ static lv_obj_t *kb_make_row(lv_obj_t *parent, int height) {
 	return row;
 }
 
+// Keyboard keys deliberately have no style transition: shift repaints the
+// whole tray at once, and animating every key through the shared material
+// transitions during that repaint was enough to stall the touch loop on the V1.
+// The press feedback stays immediate on this small panel.
+static const lv_style_prop_t kb_no_trans_props[] = {0};
+static lv_style_transition_dsc_t kb_no_trans;
+
 static lv_obj_t *kb_make_key(lv_obj_t *row, int width, lv_event_cb_t cb, void *user) {
 	lv_obj_t *btn = lv_btn_create(row);
 	if (width > 0) {
@@ -937,6 +966,8 @@ static lv_obj_t *kb_make_key(lv_obj_t *row, int width, lv_event_cb_t cb, void *u
 	}
 	lv_obj_add_style(btn, &theme_style_card, 0);
 	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
+	lv_obj_set_style_transition(btn, &kb_no_trans, 0);
+	lv_obj_set_style_transition(btn, &kb_no_trans, LV_STATE_PRESSED);
 	lv_obj_set_style_radius(btn, 10, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 2, 0);
@@ -1159,6 +1190,7 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	if (!kb) {
 		return NULL;
 	}
+	lv_style_transition_dsc_init(&kb_no_trans, kb_no_trans_props, lv_anim_path_linear, 0, 0, NULL);
 	kb->field = field;
 	kb->host = parent;
 	kb->width = width;
@@ -1518,25 +1550,39 @@ void keyboard_style_caret(lv_obj_t *field) {
 // placeholder, to the plain text shown when the eye is tapped, and to the
 // character LVGL leaves readable for a moment after it is typed. So it is
 // enabled only while the field really is showing bullets.
-#define KB_PASSWORD_LETTER_SPACE (-10)
+// The UI font is no longer a fixed ideograph-width face: Nova Square gives
+// U+2022 a narrow proportional advance, while CJK fallbacks keep the wide
+// ideograph bullet. A hard-coded -10 px therefore crushed Nova Square's
+// bullets into each other. Measure the bullet in the field's own font and
+// compress only when its advance is much wider than its ink.
+#define KB_PASSWORD_CARET_WIDTH 1
 
-// The matching caret shift, which would otherwise land on top of the last
-// bullet.
-//
-// LVGL puts the caret at the next character's pitch (lv_label_get_letter_pos,
-// which does account for letter spacing) minus its own border. That is right
-// for normal text, where a letter's ink fills most of its advance, but a bullet
-// is a 7 px dot centred in a 24 px advance, so with spacing at -10 the point
-// LVGL picks falls in the middle of the previous bullet's ink.
-//
-// The gap between two bullets runs from +1.5 to +8.5 of that point, so its
-// centre is at -spacing/2. The CURSOR part's left padding is the only lever
-// that moves the caret (x1 = position - padding - border), hence the negative
-// value: -spacing/2 to reach the centre of the gap, -KB_CARET_WIDTH+1 to
-// account for the caret's width rather than putting its left edge there.
-//
-// Applies only while the bullets are visible, exactly like the letter spacing.
-#define KB_PASSWORD_CARET_PAD (KB_PASSWORD_LETTER_SPACE / 2 - KB_CARET_WIDTH + 1)
+static int kb_password_letter_space(lv_obj_t *field) {
+	const lv_font_t *font = lv_obj_get_style_text_font(field, LV_PART_MAIN);
+	lv_font_glyph_dsc_t d;
+	if (!font || !lv_font_get_glyph_dsc(font, &d, 0x2022, 0) || d.adv_w == 0) {
+		return 0;
+	}
+	int adv = d.adv_w;
+	int dot = d.box_w > 0 ? d.box_w : (adv * 3 + 5) / 10;
+	int gap = dot > 3 ? (dot * 3) / 4 : 2;
+	// Keep roughly the proportions of a system password field: a pitch near
+	// 0.58 em, never tighter than the dot plus its gap.
+	int pitch = LV_MAX(dot + gap, (adv * 58 + 50) / 100);
+	int space = pitch - adv;
+	if (space > 0) {
+		space = 0;
+	}
+	int min_space = -(adv / 2);
+	if (space < min_space) {
+		space = min_space;
+	}
+	return space;
+}
+
+static int kb_password_caret_pad(int space) {
+	return space / 2 - KB_PASSWORD_CARET_WIDTH + 1;
+}
 
 void keyboard_refresh_password(lv_obj_t *field) {
 	if (!field) {
@@ -1544,11 +1590,12 @@ void keyboard_refresh_password(lv_obj_t *field) {
 	}
 	const char *text = lv_textarea_get_text(field);
 	bool dots = lv_textarea_get_password_mode(field) && text && *text;
-	lv_obj_set_style_text_letter_space(field, dots ? KB_PASSWORD_LETTER_SPACE : 0, 0);
+	int space = dots ? kb_password_letter_space(field) : 0;
+	lv_obj_set_style_text_letter_space(field, space, 0);
 
 	const lv_style_selector_t parts[] = {LV_PART_CURSOR, LV_PART_CURSOR | LV_STATE_FOCUSED};
 	for (unsigned i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
-		lv_obj_set_style_pad_left(field, dots ? KB_PASSWORD_CARET_PAD : 0, parts[i]);
+		lv_obj_set_style_pad_left(field, dots ? kb_password_caret_pad(space) : 0, parts[i]);
 	}
 }
 

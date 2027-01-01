@@ -251,7 +251,7 @@ static int g_listen_fd = -1;
 
 static void *sysserver_listen_thread(void *arg) {
 	(void)arg;
-	thread_be_background("sysclient");
+	thread_be_low_priority("sysclient");
 
 	int transient_errno = 0;
 

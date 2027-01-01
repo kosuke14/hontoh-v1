@@ -3012,6 +3012,7 @@ static void yt_order_rebuild(void) {
 		}
 		lv_obj_add_event_cb(toggle, yt_order_toggle_cb, LV_EVENT_VALUE_CHANGED,
 							(void *)(intptr_t)id);
+		settingsrow_bind_toggle_row(row, toggle);
 	}
 	lv_obj_update_layout(order_rows);
 }

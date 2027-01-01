@@ -254,6 +254,22 @@ static void check_a_tap_writes_the_setting(void) {
 
 // The tap's write reaches the file and survives a reload: the setting is meant
 // to outlive the session -- a DAC that needs it needs it every time.
+static void check_toggle_row_hitbox(void) {
+	// Tapping the row (its label/card) toggles the switch and runs the same
+	// callback as tapping the switch itself.
+	config_set_bool("usb", "compat_48k", false);
+	update_usbhost_row();
+	lv_obj_t *card = lv_obj_get_parent(usb_compat_switch);
+	assert(lv_obj_is_clickable(card));
+	assert(!lv_obj_has_state(usb_compat_switch, LV_STATE_CHECKED));
+	lv_obj_send_event(card, LV_EVENT_CLICKED, NULL);
+	assert(lv_obj_has_state(usb_compat_switch, LV_STATE_CHECKED));
+	assert(config_get_bool("usb", "compat_48k", false) == true);
+	lv_obj_send_event(card, LV_EVENT_CLICKED, NULL);
+	assert(!lv_obj_has_state(usb_compat_switch, LV_STATE_CHECKED));
+	assert(config_get_bool("usb", "compat_48k", true) == false);
+}
+
 static void check_the_write_reaches_the_file(const char *config_path) {
 	config_set_bool("usb", "compat_48k", false);
 	update_usbhost_row();
@@ -317,6 +333,7 @@ int main(int argc, char **argv) {
 	check_the_row_is_there(container);
 	check_the_switch_follows_the_setting();
 	check_a_tap_writes_the_setting();
+	check_toggle_row_hitbox();
 	check_the_write_reaches_the_file(path);
 	check_a_change_from_the_player_shows_up();
 

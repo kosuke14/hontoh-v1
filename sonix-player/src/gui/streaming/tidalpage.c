@@ -4999,6 +4999,7 @@ static lv_obj_t *home_setting_row(lv_obj_t *parent, int row, int slot) {
 	lv_obj_set_size(toggle, compact ? 48 : 68, compact ? 28 : 36);
 	theme_apply_switch(toggle);
 	lv_obj_add_event_cb(toggle, home_row_switch_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)row);
+	settingsrow_bind_toggle_row(card, toggle);
 	if (!home_hidden[row]) {
 		lv_obj_add_state(toggle, LV_STATE_CHECKED);
 	}

@@ -318,7 +318,27 @@ static void check_strings(const char *language_dir) {
 	assert(lang_set("English"));
 }
 
+static lv_obj_t *find_image_with_src(lv_obj_t *obj, const void *src) {
+	if (lv_obj_check_type(obj, &lv_image_class) && lv_image_get_src(obj) == src) {
+		return obj;
+	}
+	uint32_t n = lv_obj_get_child_count(obj);
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_t *hit = find_image_with_src(lv_obj_get_child(obj, i), src);
+		if (hit) {
+			return hit;
+		}
+	}
+	return NULL;
+}
+
 /* ---- the pages ------------------------------------------------------------ */
+
+static void test_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
+	(void)area;
+	(void)px;
+	lv_display_flush_ready(disp);
+}
 
 int main(int argc, char **argv) {
 	assert(argc == 2);
@@ -335,7 +355,12 @@ int main(int argc, char **argv) {
 	init_fonts();
 	lv_init();
 	gui_config_t cfg = {bp_screen_w(), bp_screen_h(), bp_padding(), bp_status_bar_h(), card};
-	lv_display_create(cfg.screen_width, cfg.screen_height);
+	lv_display_t *disp = lv_display_create(cfg.screen_width, cfg.screen_height);
+	{
+		static uint8_t buf1[240 * 40 * 2], buf2[240 * 40 * 2];
+		lv_display_set_buffers(disp, buf1, buf2, sizeof(buf1), LV_DISPLAY_RENDER_MODE_PARTIAL);
+		lv_display_set_flush_cb(disp, test_flush_cb);
+	}
 	theme_init();
 
 	wifisettings_screen = lv_obj_create(NULL);
@@ -395,6 +420,33 @@ int main(int argc, char **argv) {
 	lv_obj_send_event(psk_field, LV_EVENT_CLICKED, NULL);
 	lv_obj_send_event(button_of_label(manual, "p"), LV_EVENT_CLICKED, NULL);
 	assert(strcmp(lv_textarea_get_text(psk_field), "p") == 0);
+	/* Shift on the password keyboard must arm one-shot capitals and not
+	 * freeze the UI; typing an uppercase letter through the keyboard still
+	 * updates the masked field. */
+	{
+		lv_obj_t *shift_icon = find_image_with_src(manual, &icon_shift);
+		assert(shift_icon);
+		lv_obj_t *shift_btn = lv_obj_get_parent(shift_icon);
+		lv_obj_send_event(shift_btn, LV_EVENT_PRESSED, NULL);
+		for (int tick = 0; tick < 10; tick++) { lv_tick_inc(16); lv_timer_handler(); }
+		lv_obj_send_event(shift_btn, LV_EVENT_RELEASED, NULL);
+		lv_obj_send_event(shift_btn, LV_EVENT_CLICKED, NULL);
+		for (int tick = 0; tick < 40; tick++) {
+			lv_tick_inc(16);
+			lv_timer_handler();
+		}
+		lv_obj_update_layout(manual);
+		lv_textarea_set_text(psk_field, "");
+		lv_obj_t *p_upper = button_of_label(manual, "P");
+		assert(p_upper);
+		lv_obj_send_event(p_upper, LV_EVENT_CLICKED, NULL);
+		assert(strcmp(lv_textarea_get_text(psk_field), "P") == 0);
+		for (int tick = 0; tick < 40; tick++) {
+			lv_tick_inc(16);
+			lv_timer_handler();
+		}
+		lv_obj_update_layout(manual);
+	}
 	lv_textarea_set_text(psk_field, "correct horse");
 
 	lv_obj_send_event(ok, LV_EVENT_CLICKED, NULL);

@@ -2062,6 +2062,10 @@ static lv_display_t *init_target_display(void) {
 			fprintf(stderr, "Error: Failed to create Linux framebuffer display\n");
 			return NULL;
 		}
+		// The boot splash already brought the panel up. The driver's default
+		// FBIOBLANK(UNBLANK) would reset the SLCD to white and flash before
+		// LVGL's first frame; power_init() handles a truly blanked panel.
+		lv_linux_fbdev_set_skip_unblank(disp, true);
 		lv_linux_fbdev_set_file(disp, bp_fb_path());
 	}
 

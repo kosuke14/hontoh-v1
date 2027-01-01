@@ -723,7 +723,10 @@ static void install_cb(lv_timer_t *timer) {
 		gui_notify_popup_long("usbhost_restore_failed");
 		return;
 	}
-	firmware_update_start();
+	if (!firmware_update_start()) {
+		show_notice(tr("system_update_start_failed"));
+		return;
+	}
 	// Returns on the host build or if a safety check refuses the update.
 	close_card();
 }
@@ -835,7 +838,9 @@ static void sd_run(void *unused) {
 	// The update is being made: the standing notice must not come back for
 	// this release afterwards.
 	ota_auto_release_taken();
-	firmware_update_start();
+	if (!firmware_update_start()) {
+		gui_notify_popup_long("system_update_start_failed");
+	}
 }
 
 static void sd_clicked(void) {

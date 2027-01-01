@@ -72,13 +72,7 @@ def boot_image(variant):
         t = y / (H - 1)
         img.putpixel((0, y), tuple(int(top[i] * (1 - t) + bot[i] * t) for i in range(3)))
     img = img.resize((W, H)).convert("RGBA")
-    # subtle M3 tonal rounded panels
-    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    accent = (0xE0, 0x3A, 0xB5)
-    d.rounded_rectangle((24, 32, W - 24, H - 32), radius=28, fill=accent + (26,))
-    d.rounded_rectangle((44, 62, W - 44, H - 62), radius=24, fill=(0x18, 0x1C, 0x28, 90))
-    img.alpha_composite(layer)
+    # Clean splash background: no framing panels or card behind the mark.
     logo = make_logo(148, True)
     img.alpha_composite(logo, ((W - 148) // 2, 78))
     d = ImageDraw.Draw(img)

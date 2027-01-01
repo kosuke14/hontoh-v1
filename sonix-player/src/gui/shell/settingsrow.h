@@ -110,6 +110,9 @@ lv_obj_t *settingsrow_slider(lv_obj_t *parent, const char *name, int steps, lv_o
 
 // The same card with a switch on the right instead of a value.
 lv_obj_t *settingsrow_toggle(lv_obj_t *parent, const char *name, lv_obj_t **switch_out, lv_event_cb_t cb);
+// Makes the whole row/card toggle `toggle` on tap, in addition to the switch
+// itself. For custom toggle rows built outside settingsrow_toggle().
+void settingsrow_bind_toggle_row(lv_obj_t *row, lv_obj_t *toggle);
 
 // Both on one card: the name and its switch on the top line, a stepped slider
 // (marks and all) with its value underneath. For an option whose "how long"

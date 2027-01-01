@@ -927,6 +927,7 @@ void timeset_init(gui_config_t *cfg) {
 		lv_obj_add_state(automatic_switch, LV_STATE_CHECKED);
 	}
 	lv_obj_add_event_cb(automatic_switch, automatic_toggle_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	settingsrow_bind_toggle_row(automatic_card, automatic_switch);
 
 	automatic_note = lv_label_create(content);
 	lv_label_set_text(automatic_note, tr("timeset_automatic_note"));
@@ -1060,6 +1061,7 @@ void timeset_init(gui_config_t *cfg) {
 		lv_obj_add_state(h24_switch, LV_STATE_CHECKED);
 	}
 	lv_obj_add_event_cb(h24_switch, h24_toggle_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	settingsrow_bind_toggle_row(h24_card, h24_switch);
 
 	lv_obj_t *confirm = lv_btn_create(content);
 	confirm_btn = confirm;

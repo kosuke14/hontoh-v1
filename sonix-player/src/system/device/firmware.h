@@ -39,13 +39,14 @@
 const char *firmware_update_stem(void);
 
 // Looks for the update file on the card. Returns true and fills `out` with its
-// full path when one is there. The name must be the device's own --
-// "r3proii.upt" -- in any mixture of upper and lower case; nothing else is
-// accepted, "update.upt" included.
+// full path when one is there. The model's own name ("v1.upt") wins, in any
+// mixture of upper and lower case; the stock generic "update.upt" is accepted
+// as a fallback.
 bool firmware_update_file_find(char *out, size_t out_size);
 
-// Arms recovery and reboots into it. Returns without updating if an active
-// USB host override cannot be restored, and on the host build.
+// Arms recovery and reboots into it. Returns false without updating if an
+// active USB host override cannot be restored, if the recovery marker could
+// not be written, and on the host build.
 //
 // Stops playback and flushes the filesystems first: the card is about to be
 // read by the recovery kernel, and an unflushed write on it is how a good
@@ -53,6 +54,6 @@ bool firmware_update_file_find(char *out, size_t out_size);
 //
 // A no-op that only logs on the host build -- writing to /dev/mtd5 on the
 // developer's own machine is not a mistake worth being able to make.
-void firmware_update_start(void);
+bool firmware_update_start(void);
 
 #endif /* FIRMWARE_H */

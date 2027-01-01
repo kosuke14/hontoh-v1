@@ -2545,7 +2545,17 @@ void power_init(const power_config_t *cfg, lv_display_t *disp) {
 	if (g_cfg.panel_up) {
 		g_panel_blanked = false;
 	} else {
-		screen_power(true); // make sure the panel is unblanked (in case a prior run left it off)
+		// On an ordinary boot the boot splash has already left the panel
+		// unblanked with a picture on the glass. Writing FB_BLANK_UNBLANK to a
+		// panel that is already unblanked re-initialises the SLCD and resets
+		// it to white -- the white flash at startup. Only blank a panel that
+		// really is blanked (a previous run left it off).
+		long blank = g_cfg.blank_path ? read_long_from_file(g_cfg.blank_path) : FB_BLANK_UNBLANK;
+		if (blank == FB_BLANK_UNBLANK) {
+			g_panel_blanked = false;
+		} else {
+			screen_power(true); // make sure the panel is unblanked (in case a prior run left it off)
+		}
 	}
 	backlight_write(g_cfg.brightness);
 

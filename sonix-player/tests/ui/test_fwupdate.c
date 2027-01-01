@@ -32,7 +32,7 @@ const char *tr(const char *key) {
 		{"system_update_check_failed", "Check failed"}, {"system_update_installing", "Installing..."},
 		{"system_no_card", "No card"}, {"system_update_no_space", "No space"},
 		{"system_update_corrupt", "Corrupt file"}, {"system_update_download_failed", "Download failed"},
-		{"system_update_file_missing", "File missing"}, {"ok", "OK"}, {NULL, NULL},
+		{"system_update_file_missing", "File missing"}, {"system_update_start_failed", "Could not start the update"}, {"ok", "OK"}, {NULL, NULL},
 	};
 	for (size_t i = 0; strings[i].key; i++) {
 		if (strcmp(key, strings[i].key) == 0) return strings[i].text;
@@ -55,7 +55,7 @@ const char *ota_installed_version(void) { return "1.6.2"; }
 void power_hold_screen_on(bool hold) { (void)hold; }
 bool usbhostmode_release(bool clear) { (void)clear; return true; }
 bool firmware_update_file_find(char *out, size_t size) { (void)out; (void)size; return false; }
-void firmware_update_start(void) {}
+bool firmware_update_start(void) { return false; }
 void ota_auto_release_taken(void) {}
 void gui_notify_popup(const char *key) { (void)key; }
 void gui_notify_popup_long(const char *key) { (void)key; }

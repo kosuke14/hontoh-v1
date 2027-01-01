@@ -887,6 +887,7 @@ lv_obj_t *settingsrow_toggle(lv_obj_t *parent, const char *name, lv_obj_t **swit
 	// white after a switch to the dark theme.
 	theme_apply_switch(toggle);
 	lv_obj_add_event_cb(toggle, cb, LV_EVENT_VALUE_CHANGED, NULL);
+	settingsrow_bind_toggle_row(card, toggle);
 
 	if (switch_out) {
 		*switch_out = toggle;
@@ -949,6 +950,7 @@ lv_obj_t *settingsrow_toggle_slider(lv_obj_t *parent, const char *name, int step
 	lv_obj_align(toggle, LV_ALIGN_TOP_RIGHT, 0, compact_rows() ? -2 : -4);
 	theme_apply_switch(toggle);
 	lv_obj_add_event_cb(toggle, toggle_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	settingsrow_bind_toggle_row(card, toggle);
 
 	lv_obj_t *value = lv_label_create(card);
 	lv_obj_add_style(value, &theme_style_text_dim, 0);
@@ -1013,6 +1015,38 @@ lv_obj_t *settingsrow_toggle_slider(lv_obj_t *parent, const char *name, int step
 		*slider_out = slider;
 	}
 	return card;
+}
+
+// Toggle rows are one big hitbox: the label and the card around it toggle the
+// switch too, not only the small switch on the right. Taps that are really the
+// end of a swipe-back drag are ignored, like every other row action.
+static void toggle_row_clicked_cb(lv_event_t *e) {
+	lv_obj_t *toggle = lv_event_get_user_data(e);
+	if (!toggle) {
+		return;
+	}
+	// Ignore click events that merely bubbled up from a child control (a pill,
+	// a navigation button, the switch itself): that child owns the tap.
+	if (lv_event_get_target(e) != lv_event_get_current_target(e)) {
+		return;
+	}
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	if (lv_obj_has_state(toggle, LV_STATE_CHECKED)) {
+		lv_obj_remove_state(toggle, LV_STATE_CHECKED);
+	} else {
+		lv_obj_add_state(toggle, LV_STATE_CHECKED);
+	}
+	lv_obj_send_event(toggle, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+void settingsrow_bind_toggle_row(lv_obj_t *row, lv_obj_t *toggle) {
+	if (!row || !toggle) {
+		return;
+	}
+	lv_obj_set_clickable(row, true);
+	lv_obj_add_event_cb(row, toggle_row_clicked_cb, LV_EVENT_CLICKED, toggle);
 }
 
 // Row click actions go through this shim so that a swipe-back drag ending on a
@@ -1389,6 +1423,7 @@ lv_obj_t *settingsrow_toggle_pills(lv_obj_t *parent, const char *title, lv_event
 	lv_obj_set_size(toggle, compact_rows() ? 48 : 68, compact_rows() ? 28 : 36);
 	theme_apply_switch(toggle);
 	lv_obj_add_event_cb(toggle, toggle_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	settingsrow_bind_toggle_row(card, toggle);
 
 	*switch_out = toggle;
 	*pills_out = pill_row(card);
