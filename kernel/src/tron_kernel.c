@@ -10,8 +10,6 @@
 #include "tron_port.h"
 
 #include <string.h>
-#include <stdlib.h>
-#include <stdio.h>
 
 #define MAX_TASKS 256
 #define MAX_SEM   512
