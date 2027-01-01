@@ -23,6 +23,10 @@ void con_put_hex32(uint32_t v);
 
 void selftest_run(void);	/* rtos/tests/selftest.c */
 
+#ifndef HONTOH_NO_BOARD_DRIVERS
+void board_v1_init(void);	/* rtos/src/board_v1.c */
+#endif
+
 void con_putc(char c)
 {
 	if (c == '\n')
@@ -89,6 +93,10 @@ int main(void)
 			__asm__ volatile ("wait");
 	}
 	con_puts("kernel up, tick running\n");
+
+#ifndef HONTOH_NO_BOARD_DRIVERS
+	board_v1_init();
+#endif
 
 	selftest_run();
 

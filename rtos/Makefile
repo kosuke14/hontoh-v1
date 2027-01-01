@@ -31,7 +31,7 @@ BUILD := $(RTOS)/build
 
 KERNEL_INC := -I$(REPO)/kernel/include -I$(REPO)/kernel/port
 RTOS_INC   := -I$(RTOS)/include
-INCLUDES   := $(KERNEL_INC) $(RTOS_INC)
+INCLUDES   := $(KERNEL_INC) $(RTOS_INC) -I$(RTOS)/third_party/fatfs
 
 # MIPS32r2, little-endian, no PIC/GOT, freestanding, no libgcc.
 # (No floating point is used anywhere; -msoft-float is omitted because the
@@ -54,6 +54,10 @@ BIN := $(BUILD)/hontoh-rtos.bin
 # stub object (from PLATFORM_STUB_DIR, never committed) provides the
 # platform.h symbols instead.
 PLATFORM_SRCS := $(sort $(wildcard $(RTOS)/src/platform/x1600/*.c))
+DRIVER_SRCS   := $(sort $(wildcard $(RTOS)/src/drivers/*.c))
+FS_SRCS       := $(sort $(wildcard $(RTOS)/src/fs/*.c)) \
+		 $(RTOS)/third_party/fatfs/ff.c \
+		 $(RTOS)/third_party/fatfs/ffunicode.c
 
 PLATFORM_STUB_DIR ?= /tmp/hontoh-rtos-stubs
 ifeq ($(QEMU),1)
@@ -67,8 +71,15 @@ endif
 # --- sources ------------------------------------------------------------
 ifeq ($(PLATFORM_STUBS),1)
 PLATFORM_OBJS :=
+DRIVER_OBJS   :=
+FS_OBJS       :=
+BOARD_SRCS    :=
+CPPFLAGS_EXTRA += -DHONTOH_NO_BOARD_DRIVERS=1
 else
 PLATFORM_OBJS := $(patsubst $(RTOS)/src/platform/%.c,$(BUILD)/rtos/src/platform/%.o,$(PLATFORM_SRCS))
+DRIVER_OBJS   := $(patsubst $(RTOS)/src/drivers/%.c,$(BUILD)/rtos/src/drivers/%.o,$(DRIVER_SRCS))
+FS_OBJS       := $(patsubst $(RTOS)/%.c,$(BUILD)/rtos/%.o,$(FS_SRCS))
+BOARD_SRCS    := $(RTOS)/src/board_v1.c
 endif
 
 RUNTIME_SRCS := $(sort $(wildcard $(RTOS)/src/runtime/*.c))
@@ -78,7 +89,8 @@ SRCS_C  := $(REPO)/kernel/src/tron_kernel.c \
 	   $(RTOS)/src/port/tron_port_x1600.c \
 	   $(RTOS)/src/main.c \
 	   $(RTOS)/tests/selftest.c \
-	   $(RUNTIME_SRCS)
+	   $(RUNTIME_SRCS) \
+	   $(BOARD_SRCS)
 SRCS_S  := $(RTOS)/src/startup.S \
 	   $(RTOS)/src/vector.S
 
@@ -88,7 +100,7 @@ SRCS_RTOS   := $(filter-out $(REPO)/kernel/%,$(SRCS_C))
 OBJS := $(patsubst $(REPO)/kernel/%.c,$(BUILD)/repo/kernel/%.o,$(SRCS_KERNEL)) \
 	$(patsubst $(RTOS)/%.c,$(BUILD)/rtos/%.o,$(filter $(RTOS)/%.c,$(SRCS_RTOS))) \
 	$(patsubst $(RTOS)/%.S,$(BUILD)/%.o,$(filter %.S,$(SRCS_S))) \
-	$(PLATFORM_OBJS)
+	$(PLATFORM_OBJS) $(DRIVER_OBJS) $(FS_OBJS)
 
 ifeq ($(PLATFORM_STUBS),1)
 OBJS += $(BUILD)/stubs.o

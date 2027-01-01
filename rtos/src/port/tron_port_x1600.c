@@ -36,6 +36,7 @@
 
 #include "tron_port.h"
 #include "hontoh/platform.h"
+#include "hontoh/irq.h"		/* x1600_irq_dispatch: INTC cascade on IP2 */
 
 #include <string.h>	/* memset/strncpy: libc_min.c (freestanding) */
 
@@ -54,10 +55,12 @@
 #define SR_ERL		0x00000004u
 #define SR_CU0		0x10000000u
 #define SR_IM4		0x00001000u	/* OST timer -> IP4 */
+#define SR_IM2		0x00000400u	/* INTC cascade -> IP2 */
 #define SR_BEV		0x00400000u
 #define SR_IRQ_MASK	0x0000ff00u	/* IM7..IM0 */
 #define CAUSE_IP4	0x00001000u
 #define CAUSE_IP7	0x00008000u
+#define CAUSE_IP2	0x00000400u
 #define EXC_INT		0
 #define EXC_SYS		8
 
@@ -340,7 +343,10 @@ int tron_port_timer_start(void (*tick)(uint32_t elapsed_ms), uint32_t period_ms)
 
 	/* EBase + vector placement (idempotent), then unmask IP4 and
 	 * enable interrupts.  Clear BEV/ERL/EXL so vectors come from
-	 * EBase/RAM and no stale error/exception level survives. */
+	 * EBase/RAM and no stale error/exception level survives.
+	 * Real hardware also unmasks IP2 for the INTC cascade; the QEMU
+	 * validation build (PORT_TICK_IP7) has no INTC and its platform
+	 * stubs provide no irq.h symbols, so IM2 stays off there. */
 	wr_status(rd_status() & ~(SR_BEV | SR_ERL | SR_EXL | SR_IRQ_MASK | SR_IE));
 	__asm__ volatile ("ehb");
 	{
@@ -348,7 +354,11 @@ int tron_port_timer_start(void (*tick)(uint32_t elapsed_ms), uint32_t period_ms)
 		__asm__ volatile ("mtc0 %0, $15, 1" :: "r"(eb));
 	}
 	x1600_ost_tick_init(hz);
+#ifndef PORT_TICK_IP7
+	wr_status((rd_status() | SR_CU0 | SR_IM4 | SR_IM2 | SR_IE));
+#else
 	wr_status((rd_status() | SR_CU0 | SR_IM4 | SR_IE));
+#endif
 	return 0;
 }
 
@@ -537,10 +547,30 @@ uint32_t *tron_port_trap(uint32_t *raw)
 			cur->state = PRT_DEAD;
 		}
 		/* SW_SWITCH: caller stays LIVE (yield / preempt-on-unlock) */
-	} else if (exc == EXC_INT && (f->cause & CAUSE_TICK_IP)) {
-		x1600_ost_ack();
-		if (g_tick_cb) g_tick_cb(g_tick_ms);	/* kernel tick hook */
-		expire_timeouts();
+	} else if (exc == EXC_INT) {
+		int handled = 0;
+
+		if (f->cause & CAUSE_TICK_IP) {
+			handled = 1;
+			x1600_ost_ack();
+			if (g_tick_cb) g_tick_cb(g_tick_ms);	/* tick hook */
+			expire_timeouts();
+		}
+#ifndef PORT_TICK_IP7
+		/* The INTC cascade shares the trap: the OST tick (IP4)
+		 * and SoC device irqs (IP2) can both be pending in the
+		 * same Cause and are handled in this one trap.  The
+		 * dispatcher runs with EXL=1 (interrupts masked), so
+		 * handlers must be short. */
+		if (f->cause & CAUSE_IP2) {
+			handled = 1;
+			x1600_irq_dispatch();
+		}
+#endif
+		if (!handled) {
+			g_in_trap--;
+			trap_panic(f, "unexpected exception");
+		}
 	} else {
 		g_in_trap--;
 		trap_panic(f, "unexpected exception");
