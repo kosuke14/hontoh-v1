@@ -57,6 +57,9 @@ static int64_t mono_us(void) {
 	return (int64_t)ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
 }
 
+static void apply_eac3_auto_gain_s16(short *frames, int frame_count, int channels, bool eac3);
+static void apply_eac3_auto_gain_s32(int32_t *frames, int frame_count, int channels, bool eac3);
+
 
 // The host build has no sound card: ALSA falls back to a null device that
 // swallows a whole track in a few milliseconds, so playback there is over
@@ -3492,6 +3495,7 @@ static int xfade_pull_s16_cb(void *user, int16_t *dst, int max_frames) {
 	}
 	if (got > 0) {
 		replaygain_apply_q15_s16(dst, got, xf->channels, xf->rg_q15);
+		apply_eac3_auto_gain_s16(dst, got, xf->channels, xf->dec && decoder_is_eac3(xf->dec));
 	}
 	return got;
 }
@@ -3512,6 +3516,7 @@ static int xfade_pull_s32_cb(void *user, int32_t *dst, int max_frames) {
 	}
 	if (got > 0) {
 		replaygain_apply_q15_s32(dst, got, xf->channels, xf->rg_q15);
+		apply_eac3_auto_gain_s32(dst, got, xf->channels, xf->dec && decoder_is_eac3(xf->dec));
 	}
 	return got;
 }
@@ -4402,6 +4407,31 @@ static int64_t compute_turn_nap_us(bool ec3_turn, int64_t work_us, int64_t chunk
 // E-AC-3 (and its JOC/Atmos object renderer) is the one decoded family whose
 // per-turn CPU cost is large enough to be felt on the interface thread. The
 // caller gives it shorter turns and returns some spare budget as a nap.
+//
+// E-AC-3 also arrives a little quieter than AAC/ALAC/FLAC of the same music.
+// The optional auto gain is a fixed +4 dB make-up applied to the decoded PCM
+// for every E-AC-3 track (including Apple Music and local files) before the
+// effects chain. It is on by default and stored as [audio] eac3_auto_gain.
+#define EAC3_AUTO_GAIN_Q15 51934 // +4 dB (32768 = unity)
+static volatile bool eac3_auto_gain = true;
+
+void audio_set_eac3_auto_gain(bool enabled) { eac3_auto_gain = enabled; }
+bool audio_get_eac3_auto_gain(void) { return eac3_auto_gain; }
+
+static void apply_eac3_auto_gain_s16(short *frames, int frame_count, int channels, bool eac3) {
+	if (!eac3 || !eac3_auto_gain || frame_count <= 0 || channels <= 0 || !frames) {
+		return;
+	}
+	replaygain_apply_q15_s16(frames, frame_count, channels, EAC3_AUTO_GAIN_Q15);
+}
+
+static void apply_eac3_auto_gain_s32(int32_t *frames, int frame_count, int channels, bool eac3) {
+	if (!eac3 || !eac3_auto_gain || frame_count <= 0 || channels <= 0 || !frames) {
+		return;
+	}
+	replaygain_apply_q15_s32(frames, frame_count, channels, EAC3_AUTO_GAIN_Q15);
+}
+
 static bool decoded_format_is_ec3(decode_format_t format) {
 #ifndef SONIX_NO_EC3
 	return format == DECODE_FORMAT_EC3 || format == DECODE_FORMAT_EC3_MP4 ||
@@ -4659,6 +4689,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	// filename guess: Apple Music Atmos streams start out looking like AAC
 	// ADTS and local/kept Atmos .m4a files look like AAC MP4 until opened.
 	bool ec3_turn = decoded_format_is_ec3(decoder_format(dec));
+	bool eac3_track = decoder_is_eac3(dec);
 	snd_pcm_uframes_t chunk_frames = playback_chunk_frames(period_size, out_rate, decim_factor, ec3_turn);
 	int64_t ec3_credit_us = 0; // spare decode budget already handed to the interface
 	void *buffer = malloc(chunk_frames * frame_bytes);
@@ -5088,6 +5119,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 				// everything after it works on the level the listener will
 				// actually hear.
 				apply_track_replaygain_s32((int32_t *)buffer, (int)frames_read, channels, carried_rg_q15, from_xfade);
+				apply_eac3_auto_gain_s32((int32_t *)buffer, (int)frames_read, channels, eac3_track);
 				xfade_step_mix(&xfade_next, buffer, (int)frames_read, out_rate, channels, 32,
 							   pos_now, total_secs, passthrough, 1.0);
 				eq_process_s32((int32_t *)buffer, (int)frames_read, channels, out_rate);
@@ -5116,6 +5148,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			health_lap(&health, STAGE_READ);
 			if (frames_read != 0) {
 				apply_track_replaygain_s16((short *)buffer, (int)frames_read, channels, carried_rg_q15, from_xfade);
+				apply_eac3_auto_gain_s16((short *)buffer, (int)frames_read, channels, eac3_track);
 				xfade_step_mix(&xfade_next, buffer, (int)frames_read, sample_rate, channels, 16,
 							   pos_now, total_secs, false, want_speed);
 				// The graphic EQ, in place on the decoded block. A no-op when off.
@@ -5673,6 +5706,7 @@ int audio_init(void) {
 		return 0;
 
 	jocdec_init();
+	eac3_auto_gain = config_get_int("audio", "eac3_auto_gain", 1) != 0;
 	growfile_set_reader_abort_cb(playback_reader_should_abort);
 	streambridge_set_reader_abort(playback_stream_should_abort);
 

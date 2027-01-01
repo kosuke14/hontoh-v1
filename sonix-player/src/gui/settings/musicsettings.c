@@ -171,6 +171,7 @@ static void nos_toggle_cb(lv_event_t *e) {
 // High gain: the 6 dB gain step, done as the stock player does it -- a shift
 // of the whole volume scale on the DAC's attenuation register.
 static lv_obj_t *gain_switch;
+static lv_obj_t *eac3_gain_switch;
 static lv_obj_t *album_chain_switch;
 
 // The status bar may be showing the volume as a voltage (volumereadout.h), and
@@ -186,6 +187,17 @@ static void gain_toggle_cb(lv_event_t *e) {
 	config_save();
 	set_high_gain(on ? 1 : 0);
 	volume_reading_moved();
+}
+
+// E-AC-3 auto gain: a +4 dB software make-up gain on decoded E-AC-3 (including
+// Apple Music's JOC/Atmos streams and local E-AC-3 files), which otherwise
+// arrive a little quieter than the other codecs. Applies to all playback.
+static void eac3_gain_toggle_cb(lv_event_t *e) {
+	(void)e;
+	bool on = lv_obj_has_state(eac3_gain_switch, LV_STATE_CHECKED);
+	config_set_int("audio", "eac3_auto_gain", on ? 1 : 0);
+	config_save();
+	audio_set_eac3_auto_gain(on);
 }
 
 // ---------------------------------------------------------------------------
@@ -3077,6 +3089,15 @@ void musicsettings_init(gui_config_t *cfg) {
 											   &icon_volume_low);
 	}
 
+	// E-AC-3 level make-up, above the hardware gain step because it is per
+	// codec: when the track is E-AC-3 (streamed or local), add +4 dB in software.
+	lv_obj_t *eac3_gain_row =
+		settingsrow_toggle(container, "musicsettings_eac3_auto_gain", &eac3_gain_switch, eac3_gain_toggle_cb);
+	settingsrow_add_accent_icon(eac3_gain_row, &icon_volume_high);
+	if (config_get_int("audio", "eac3_auto_gain", 1)) {
+		lv_obj_add_state(eac3_gain_switch, LV_STATE_CHECKED);
+	}
+
 	// The gain step: off = low gain (the stock default), on = +6 dB.
 	lv_obj_t *gain_row = settingsrow_toggle(container, "musicsettings_high_gain", &gain_switch, gain_toggle_cb);
 	settingsrow_add_accent_icon(gain_row, &icon_high_gain);
@@ -3138,6 +3159,7 @@ void musicsettings_init(gui_config_t *cfg) {
 	set_dac_filter((int)config_get_int("audio", "dac_filter", 0));
 	set_dac_dre((int)config_get_int("audio", "dac_dre", 0));
 	set_dac_nos((int)config_get_int("audio", "dac_nos", 0));
+	audio_set_eac3_auto_gain(config_get_int("audio", "eac3_auto_gain", 1) != 0);
 	set_high_gain((int)config_get_int("audio", "high_gain", 0));
 
 

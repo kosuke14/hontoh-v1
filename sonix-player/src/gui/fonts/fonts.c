@@ -52,6 +52,10 @@
 	{FONT_DIR "/" base ".ttf", FONT_DIR "/" base ".otf", FONT_DIR_FALLBACK "/" base ".ttf",                          \
 	 FONT_DIR_FALLBACK "/" base ".otf", NULL}
 
+// The default interface face is Nova Square. It carries Latin letters,
+// digits and punctuation, so the Noto Sans files stay behind it as the
+// fallback for Cyrillic, Greek and symbols it does not cover.
+static const char *const FONT_NOVA_FILES[] = FACE_FILES("NovaSquare");
 static const char *const FONT_DEFAULT_FILES[] = FACE_FILES("default");
 static const char *const FONT_BOLD_FILES[] = FACE_FILES("bold");
 static const char *const FONT_NEON_FILES[] = FACE_FILES("Neon");
@@ -85,7 +89,7 @@ typedef struct {
 #define FACE_DEFAULT_ID "default"
 
 static const ui_face_t faces[] = {
-	{FACE_DEFAULT_ID, "Noto Sans", FONT_DEFAULT_FILES, FONT_BOLD_FILES},
+	{FACE_DEFAULT_ID, "Nova Square", FONT_NOVA_FILES, NULL},
 	{"neon", "Neon 80s", FONT_NEON_FILES, NULL},
 };
 
@@ -488,11 +492,13 @@ static bool face_resolve(const char *id, face_t *out, bool stage) {
 		snprintf(out->id, sizeof(out->id), "%s", faces[i].id);
 		out->regular_file = regular;
 		out->bold_file = faces[i].bold_files ? misans_bold_file(out, stage) : NULL;
-		if (i != 0) {
-			// Behind the chosen family: Noto Sans, for the letters it has and
-			// this one has not. The default face is Noto Sans, so it needs no
-			// second copy of itself.
-			out->fallback_regular = first_present(FONT_DEFAULT_FILES);
+		// Behind every family: Noto Sans, for the letters the chosen face has
+		// not -- Cyrillic, Greek, the symbols -- so the whole interface still
+		// draws. When the chosen file already is Noto Sans (a firmware without
+		// Nova Square), it needs no second copy of itself.
+		const char *fallback = first_present(FONT_DEFAULT_FILES);
+		if (fallback && strcmp(fallback, regular) != 0) {
+			out->fallback_regular = fallback;
 			out->fallback_bold = misans_bold_file(out, stage);
 			out->misans_tail = true;
 		}
@@ -771,11 +777,11 @@ static bool open_chain(const ui_font_t *ui, int size, font_set_t *set, size_t in
 		}
 	}
 
-	// A family other than Noto Sans carries only the letters it carries: keep
-	// Noto Sans at the end of the chain for everything else -- the Cyrillic, the
-	// Hangul, the kanji, the symbols -- so the whole interface still draws.
-	// Bold labels try Noto Sans Bold first, then regular Noto Sans as a final
-	// safety net for any remaining glyphs.
+	// A family other than the Noto Sans fallback carries only the letters it
+	// carries: keep Noto Sans at the end of the chain for everything else --
+	// the Cyrillic, the Hangul, the kanji, the symbols -- so the whole
+	// interface still draws. Bold labels try Noto Sans Bold first, then regular
+	// Noto Sans as a final safety net for any remaining glyphs.
 	if (building->fallback_regular) {
 		const char *fallback_path =
 			(ui->bold && building->fallback_bold) ? building->fallback_bold : building->fallback_regular;
@@ -793,9 +799,9 @@ static bool open_chain(const ui_font_t *ui, int size, font_set_t *set, size_t in
 		}
 	}
 
-	// In the Noto Sans-first builds, the main face again answers anything Noto Sans CJK JP
-	// lacks for Japanese. The Noto Sans tail above does that for every other
-	// face, and is already in the chain by this point.
+	// When the main face is Noto Sans itself, it answers anything Noto Sans CJK
+	// JP lacks for Japanese again at the end. A Nova Square chain already has
+	// that Noto Sans tail above.
 	if (rodin && !building->misans_tail) {
 		lv_font_t *again = NULL;
 		if (ui->bold && building->bold_file) {
@@ -1141,9 +1147,12 @@ static void build_summary(void) {
 }
 
 bool fonts_init(void) {
-	const char *default_file = first_present(FONT_DEFAULT_FILES);
+	const char *default_file = first_present(FONT_NOVA_FILES);
 	if (!default_file) {
-		fprintf(stderr, "fonts: no readable default.ttf/default.otf in %s or %s\n", FONT_DIR, FONT_DIR_FALLBACK);
+		default_file = first_present(FONT_DEFAULT_FILES);
+	}
+	if (!default_file) {
+		fprintf(stderr, "fonts: no readable NovaSquare/default UI face in %s or %s\n", FONT_DIR, FONT_DIR_FALLBACK);
 		return false;
 	}
 
@@ -1167,8 +1176,8 @@ bool fonts_init(void) {
 
 	const char *stored_font = config_get("ui", "font", FACE_DEFAULT_ID);
 	// Roboto and Roboto Mono are no longer carried: a device that had one of
-	// them selected comes up on Noto Sans, the face behind them, rather than
-	// logging a failed choice it can never honour again.
+	// them selected comes up on the default face, rather than logging a failed
+	// choice it can never honour again.
 	const char *chosen = (strcmp(stored_font, "roboto") == 0 || strcmp(stored_font, "roboto_mono") == 0)
 			? FACE_DEFAULT_ID
 			: stored_font;

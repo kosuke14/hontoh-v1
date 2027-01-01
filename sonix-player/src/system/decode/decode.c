@@ -3498,6 +3498,25 @@ bool decoder_is_lossy(const decoder_t *dec) {
 
 int decoder_bitrate_kbps(const decoder_t *dec) { return dec ? dec->bitrate_kbps : 0; }
 
+bool decoder_is_eac3(const decoder_t *dec) {
+	if (!dec) {
+		return false;
+	}
+#ifndef SONIX_NO_EC3
+	switch (dec->format) {
+	case DECODE_FORMAT_EC3:
+		return dec->impl.ec3 && dec->impl.ec3->eac3;
+	case DECODE_FORMAT_EC3_MP4:
+		return dec->impl.ec3m && dec->impl.ec3m->eac3;
+	case DECODE_FORMAT_EC3_STREAM:
+		return dec->impl.ec3s && dec->impl.ec3s->eac3;
+	default:
+		break;
+	}
+#endif
+	return false;
+}
+
 const char *decoder_codec_name(const decoder_t *dec) {
 	if (!dec) {
 		return "";

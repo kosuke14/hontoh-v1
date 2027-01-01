@@ -5,8 +5,10 @@ design language adapted to the **240×320** TempoTec V1 touch panel. The goal is
 a calm, tonal, high-contrast UI that remains comfortable on a small screen
 rather than copying a phone layout literally.
 
-- **Noto Sans typography.** UI text uses Noto Sans (Latin/Greek/Cyrillic); CJK
-  text uses Noto Sans CJK JP/KR subsets. MiSans is no longer included.
+- **Nova Square typography.** The default English UI face is Nova Square
+  (Latin, digits, punctuation), with Noto Sans chained behind it for Cyrillic,
+  Greek, CJK and symbols; CJK text uses Noto Sans CJK JP/KR subsets. MiSans is
+  no longer included.
 
 Reference guidelines:
 
@@ -158,3 +160,17 @@ accent changes repaint every adopting page automatically.
   disabled by Appearance → UI animations) apply to buttons, cards, rows,
   switches, sliders, pills, Apple Music tabs, quick-panel page dots, popovers,
   toasts and the power menu.
+
+### Nova Square default face, banner refresh and E-AC-3 auto gain (1.0.8 update)
+- The temporary README banner now presents Hontoh's own strengths — a light,
+  responsive µITRON core, Sonix-familiar controls, and Spatial Audio — with no
+  frames or feature-chip boxes, and all banner text is outlined Nova Square.
+- The default English UI face is **Nova Square** (`NovaSquare.ttf`, SIL OFL
+  1.1) in the firmware's `fonts` directory. Because Nova Square has one
+  weight, bold UI sizes use the same face. Noto Sans stays chained behind it
+  for Cyrillic, Greek, CJK and symbols.
+- **Music → Settings → E-AC-3 auto gain** (above High gain, on by default)
+  applies a +4 dB make-up gain to decoded E-AC-3 PCM so E-AC-3, including
+  Apple Music's JOC/Atmos streams and local E-AC-3 files, sits closer to the
+  level of AAC/ALAC/FLAC. It applies to all playback and takes effect at once,
+  including during crossfades.

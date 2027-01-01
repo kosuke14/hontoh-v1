@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="screenshots/readme-banner.svg" alt="Hontoh — native Apple Music for TempoTec Variations V1" width="100%">
+  <img src="screenshots/readme-banner.svg" alt="Hontoh — lightweight µITRON firmware for TempoTec Variations V1" width="100%">
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@ the V1's 240×320 touchscreen.
 
 <p align="center">
   <a href="https://github.com/kosuke14/hontoh-v1/releases"><strong>Releases</strong></a> ·
-  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.0.7-hontoh"><strong>Download v1.upt</strong></a> ·
+  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.0.8-hontoh"><strong>Download v1.upt</strong></a> ·
   <a href="docs/HONTOH_KERNEL.md"><strong>Kernel</strong></a> ·
   <a href="docs/UI_DESIGN.md"><strong>UI design</strong></a> ·
   <a href="https://github.com/kosuke14/hontoh-v1/issues"><strong>Issues</strong></a>
@@ -43,7 +43,7 @@ the V1's 240×320 touchscreen.
   tonal palettes, tonal surfaces, rounded-rectangle shapes, tonal navigation
   indicators, chips, state layers, a translucent control centre, a softer ripple
   and emphasized page motion, adapted for 40–44 px touch targets on the small
-  panel. The temporary Hontoh logo is the Lucide "scan-box" mark in flat bright magenta (#FF2BD6), used on the home header, boot screens, About screen and README banner.
+  panel. The temporary Hontoh logo is the Lucide "scan-box" mark in flat bright magenta (#FF2BD6), used on the home header, boot screens, About screen and README banner. The default English UI face is Nova Square, with Noto Sans kept behind it for Cyrillic, Greek, CJK and symbols.
 - **Your settings survive the move.** Hontoh imports settings from current
   SonixOS and from the stock TempoTec firmware automatically on first boot.
 - **Everything from the SonixOS fork.** Local playback, Tidal, Qobuz, SoundCloud,

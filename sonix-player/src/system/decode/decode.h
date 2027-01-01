@@ -108,6 +108,10 @@ bool decoder_is_lossy(const decoder_t *dec);
 // that visibly climbs.
 int decoder_bitrate_kbps(const decoder_t *dec);
 
+// True only for E-AC-3 (including JOC/Atmos streams), false for AC-3 and every
+// other codec. Used by the audio path for E-AC-3 level make-up gain.
+bool decoder_is_eac3(const decoder_t *dec);
+
 // "MP3", "AAC", "FLAC", "ALAC", "Opus", "Vorbis", "WavPack", "APE". Empty string when
 // the right name is the container's (the libsndfile formats) or when someone
 // else writes the line (DSD).

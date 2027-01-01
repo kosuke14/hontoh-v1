@@ -11,18 +11,21 @@
 // There are no fonts inside the binary. Everything is rendered through
 // FreeType from the faces shipped in /usr/resource/sonix/fonts:
 //
-//   default.otf   Noto Sans Regular -- Latin, Greek, Cyrillic
-//   bold.otf      optional bold weight for the headings; regular stands in
-//                 when it is not there
+//   NovaSquare.ttf Nova Square -- the default UI face: Latin, digits and
+//                  punctuation
+//   default.otf    Noto Sans Regular -- fallback behind every family for the
+//                  Cyrillic, Greek and symbols Nova Square does not carry
+//   bold.otf       optional Noto Sans Bold fallback for the headings; the
+//                  regular fallback stands in when it is not there
 //   korean.otf    Noto Sans CJK KR -- Hangul and CJK coverage
 //   thai.otf      Noto Sans Thai
 //   arabic.otf    Noto Sans Arabic
 //   japanese.otf  Noto Sans CJK JP, for kana, kanji and CJK punctuation when
 //                 the interface is in Japanese
 //
-// Noto Sans is the face the interface was designed with, and the one it falls
-// back to. Settable families are the others in the directory: Neon 80s (its
-// file is optional -- a family the firmware does not carry is simply not
+// Nova Square is the face the interface was designed with, and the one it
+// falls back to. Settable families are the others in the directory: Neon 80s
+// (its file is optional -- a family the firmware does not carry is simply not
 // offered). Noto Sans stays at the end of every chain, so a face with no
 // Cyrillic, no kanji or no Hangul still draws the whole interface.
 //

@@ -7,9 +7,16 @@ optical size and roundness; the firmware embeds the rendered logo images, not
 the font itself.
 
 
+## Nova Square UI font
+
+- `NovaSquare.ttf` — Nova Square (regular), the default English UI face, SIL OFL 1.1
+  (license text in `OFL-NovaSquare.txt`). It has no bold weight, so bold UI
+  text uses the same face; Noto Sans remains chained behind it as a fallback.
+
 ## Noto Sans UI fonts
 
-- `default.otf` — Noto Sans Regular (Latin, Greek, Cyrillic), SIL OFL 1.1
+- `default.otf` — Noto Sans Regular (Latin, Greek, Cyrillic), fallback behind
+  Nova Square, SIL OFL 1.1
 - `bold.otf` — Noto Sans Bold (optional bold download), SIL OFL 1.1
 - `japanese.otf`, `japanese-bold.otf` — Noto Sans CJK JP subsets, SIL OFL 1.1
 - `korean.otf` — Noto Sans CJK KR subset, SIL OFL 1.1

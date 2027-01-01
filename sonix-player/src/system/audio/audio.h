@@ -127,6 +127,13 @@ unsigned audio_loop_turns(void);
 void audio_set_gapless(bool enabled);
 bool audio_get_gapless(void);
 
+// E-AC-3 auto gain: E-AC-3 (including JOC/Atmos) often plays a few dB quieter
+// than the same music in AAC/ALAC. When enabled, a fixed make-up gain is applied
+// to decoded PCM for every E-AC-3 track -- local files, Apple Music and the
+// other streaming services alike. Stored as [audio] eac3_auto_gain, on by default.
+void audio_set_eac3_auto_gain(bool enabled);
+bool audio_get_eac3_auto_gain(void);
+
 // Fade & Crossfade:
 //   AUDIO_FADE_OUT_IN: ramp the last seconds of a track down to silence and the
 //     first seconds of the next up from it.
