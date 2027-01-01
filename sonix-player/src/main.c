@@ -47,6 +47,7 @@
 #include "src/system/bluetooth/btlog.h"
 #include "src/system/bluetooth/btplayer.h"
 #include "src/system/device/clock.h"
+#include "src/system/device/cpuclock.h"
 #include "src/system/device/factoryreset.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
@@ -2224,6 +2225,10 @@ int main(int argc, char **argv) {
 	factoryreset_clear_stock_data(first_start);
 	hontoh_mkdir_parent(config_file);
 	config_save();
+	// Developer options: apply the saved CPU overclock before audio/UI start.
+	// A restart is required for a change; this boot's application is guarded
+	// by a trial flag and reverted on the next start if it never confirms.
+	cpuclock_apply_saved_setting();
 #endif
 
 	// The reader's own file, beside the settings. SONIX_EBOOK_CONFIG moves it for
@@ -2891,6 +2896,9 @@ int main(int argc, char **argv) {
 	while (running) {
 #endif
 		ui_heartbeat++;
+#ifndef HOST_BUILD
+		cpuclock_confirm_tick();
+#endif
 		uint32_t time_till_next = lv_timer_handler();
 		if (time_till_next > MAIN_LOOP_MAX_SLEEP_MS) {
 			time_till_next = MAIN_LOOP_MAX_SLEEP_MS; // also catches LV_NO_TIMER_READY

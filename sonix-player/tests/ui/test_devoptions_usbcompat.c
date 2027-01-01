@@ -62,7 +62,10 @@ void switcher_attach_back_gesture(lv_obj_t *screen) { (void)screen; }
 void switcher_mark_fresh_start(lv_obj_t *screen) { (void)screen; }
 void switcher_set_back_guard(lv_obj_t *screen, bool (*guard)(void)) { (void)screen; (void)guard; }
 void switch_screen(lv_obj_t *target) { (void)target; }
-void gui_notify_popup(const char *text) { (void)text; }
+static char last_popup[128];
+void gui_notify_popup(const char *text) {
+	snprintf(last_popup, sizeof(last_popup), "%s", text ? text : "");
+}
 void gui_notify_popup_long(const char *text) { (void)text; }
 void confirm_show_with_cancel(const char *title, const char *message, const char *ok_label,
 							  void (*on_ok)(void *user), void *user, const char *cancel_label,
@@ -160,6 +163,33 @@ void usbaudio_card_name(char *out, size_t out_size) {
 // ---------------------------------------------------------------------------
 
 // The row, found by the switch pointer devoptions_init() filled in.
+static void check_cpu_overclock_row(lv_obj_t *container) {
+	// Performance switch above the rest of the page, off by default, with a
+	// restart notice when tapped.
+	assert(cpu_overclock_switch != NULL);
+	lv_obj_t *card = lv_obj_get_parent(cpu_overclock_switch);
+	assert(lv_obj_get_parent(card) == container);
+	lv_obj_t *title = lv_obj_get_child(card, 0);
+	assert(strcmp(lv_label_get_text(title), tr("devoptions_cpu_overclock")) == 0);
+	assert(!lv_obj_has_state(cpu_overclock_switch, LV_STATE_CHECKED));
+
+	lv_obj_t *usbhost_card = lv_obj_get_parent(usbhost_switch);
+	lv_area_t a, b;
+	lv_obj_get_coords(card, &a);
+	lv_obj_get_coords(usbhost_card, &b);
+	assert(a.y1 <= b.y1);
+
+	lv_obj_add_state(cpu_overclock_switch, LV_STATE_CHECKED);
+	cpu_overclock_toggled_cb(NULL);
+	assert(config_get_int("system", "cpu_overclock", 0) == 1);
+	assert(strcmp(last_popup, "devoptions_cpu_overclock_restart") == 0);
+
+	lv_obj_remove_state(cpu_overclock_switch, LV_STATE_CHECKED);
+	cpu_overclock_toggled_cb(NULL);
+	assert(config_get_int("system", "cpu_overclock", 1) == 0);
+	assert(strcmp(last_popup, "devoptions_cpu_overclock_restart") == 0);
+}
+
 static void check_the_row_is_there(lv_obj_t *container) {
 	assert(usb_compat_switch != NULL);
 	lv_obj_t *card = lv_obj_get_parent(usb_compat_switch);
@@ -283,6 +313,7 @@ int main(int argc, char **argv) {
 	lv_obj_update_layout(devoptions_screen);
 
 	lv_obj_t *container = lv_obj_get_parent(usbhost_row);
+	check_cpu_overclock_row(container);
 	check_the_row_is_there(container);
 	check_the_switch_follows_the_setting();
 	check_a_tap_writes_the_setting();
@@ -292,7 +323,7 @@ int main(int argc, char **argv) {
 	snprintf(path, sizeof(path), "%s/device_config.ini", dir);
 	unlink(path);
 	rmdir(dir);
-	printf("PASS developer options: USB 48 kHz compatibility row (position, state, tap and a change from the player)\n");
+	printf("PASS developer options: CPU overclock and USB 48 kHz compatibility rows (position, state, tap and popup)\n");
 	lv_deinit();
 	return 0;
 }

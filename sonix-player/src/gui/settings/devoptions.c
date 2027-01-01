@@ -7,6 +7,7 @@
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/settings/processespage.h"
+#include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/switcher.h"
@@ -24,6 +25,7 @@
 
 lv_obj_t *devoptions_screen;
 
+static lv_obj_t *cpu_overclock_switch;
 static lv_obj_t *adb_switch;
 static lv_obj_t *usbhost_row;   // the setting's row: switch on the right
 static lv_obj_t *usbhost_switch;
@@ -142,6 +144,17 @@ static lv_obj_t *add_note(lv_obj_t *container, const char *key) {
 	lv_obj_set_style_text_font(note, &font_ui_22, 0);
 	lv_label_set_text(note, tr(key));
 	return note;
+}
+
+// CPU overclock: applies on the next launch because the clock tree is
+// reprogrammed by the player at startup. Persist immediately and tell the user
+// a restart is needed rather than switching clocks under the running UI/audio.
+static void cpu_overclock_toggled_cb(lv_event_t *e) {
+	(void)e;
+	bool on = lv_obj_has_state(cpu_overclock_switch, LV_STATE_CHECKED);
+	config_set_int("system", "cpu_overclock", on ? 1 : 0);
+	config_save();
+	gui_notify_popup("devoptions_cpu_overclock_restart");
 }
 
 static void adb_toggled_cb(lv_event_t *e) {
@@ -324,6 +337,16 @@ static void screen_unloaded_cb(lv_event_t *e) {
 
 void devoptions_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(devoptions_screen, cfg, "developer_options");
+
+	// Performance: the X1600E runs at 800 MHz stock; 1.2 GHz is its top SDK
+	// operating point. Off by default and applied only after a restart.
+	lv_obj_t *overclock_row =
+		settingsrow_toggle(container, "devoptions_cpu_overclock", &cpu_overclock_switch, cpu_overclock_toggled_cb);
+	settingsrow_add_accent_icon(overclock_row, &icon_monitor);
+	if (config_get_int("system", "cpu_overclock", 0) != 0) {
+		lv_obj_add_state(cpu_overclock_switch, LV_STATE_CHECKED);
+	}
+	add_note(container, "devoptions_cpu_overclock_note");
 
 	settingsrow_toggle(container, "devoptions_adb", &adb_switch, adb_toggled_cb);
 

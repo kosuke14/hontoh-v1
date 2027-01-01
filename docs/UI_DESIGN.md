@@ -174,3 +174,14 @@ accent changes repaint every adopting page automatically.
   Apple Music's JOC/Atmos streams and local E-AC-3 files, sits closer to the
   level of AAC/ALAC/FLAC. It applies to all playback and takes effect at once,
   including during crossfades.
+
+### Developer options: CPU overclock and 60 fps UI (1.0.9 update)
+- Developer options now has a **CPU overclock** switch (off by default). The
+  X1600E runs at 800 MHz stock; enabling it reprograms the CPM clock tree at
+  the next start so the CPU runs at 1.2 GHz (the highest operating point in the
+  stock X1600 device tree) while L2 cache runs at 600 MHz and DDR/AHB/APB stay
+  at their stock clocks. This removes the CPU-side ceiling on LVGL frame
+  rendering for a smoother 60 fps interface.
+- The switch is applied after a restart and shows a confirmation popup saying
+  so. A trial guard automatically disables the overclock on the next start if
+  a boot fails to reach the stability confirmation window (10 seconds).

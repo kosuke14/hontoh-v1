@@ -2627,6 +2627,17 @@ $(BUILD)/test_browser_grid: $(BROWSER_GRID_UI_OBJ)
 
 
 # Hontoh first-run settings migration (SonixOS + stock TempoTec firmware).
+# CPU overclock register math, frequency table and crash-rollback guard.
+.PHONY: cpuclock
+cpuclock: $(BUILD)/test_cpuclock
+	$(BUILD)/test_cpuclock
+
+$(BUILD)/test_cpuclock: test_cpuclock.c $(ROOT)/src/system/device/cpuclock.c \
+                        $(ROOT)/src/system/device/cpuclock.h $(ROOT)/src/system/core/config.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(ROOT) -o $@ test_cpuclock.c \
+		$(ROOT)/src/system/core/config.c $(LDFLAGS) $(LDLIBS)
+
 .PHONY: migration
 migration: $(BUILD)/test_migration
 	$(BUILD)/test_migration
