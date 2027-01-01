@@ -400,13 +400,15 @@ static void kb_refresh_caps(keyboard_t *kb) {
 	// identical (digits, symbols, or the panel that is hidden).
 	for (int i = 0; i < kb->key_count; i++) {
 		const char *cap = kb_key_text(kb, kb->key_row[i], kb->key_col[i]);
-		if (strcmp(lv_label_get_text(kb->letter_label[i]), cap) != 0) {
+		const char *shown = lv_label_get_text(kb->letter_label[i]);
+		if (!shown || strcmp(shown, cap) != 0) {
 			lv_label_set_text(kb->letter_label[i], cap);
 		}
 	}
 	{
 		const char *mode = kb->symbols ? "abc" : "123";
-		if (strcmp(lv_label_get_text(kb->mode_label), mode) != 0) {
+		const char *shown = lv_label_get_text(kb->mode_label);
+		if (!shown || strcmp(shown, mode) != 0) {
 			lv_label_set_text(kb->mode_label, mode);
 		}
 	}
@@ -454,13 +456,15 @@ static void kb_refresh_caps(keyboard_t *kb) {
 				snprintf(cap + at, sizeof(cap) - at, "%s", kb_t9_step(kb, i, c));
 			}
 		}
-		if (strcmp(lv_label_get_text(kb->t9_label[i]), cap) != 0) {
+		const char *shown = lv_label_get_text(kb->t9_label[i]);
+		if (!shown || strcmp(shown, cap) != 0) {
 			lv_label_set_text(kb->t9_label[i], cap);
 		}
 	}
 	if (kb->t9_mode_label) {
 		const char *mode = kb->t9_numbers ? "abc" : "123";
-		if (strcmp(lv_label_get_text(kb->t9_mode_label), mode) != 0) {
+		const char *shown = lv_label_get_text(kb->t9_mode_label);
+		if (!shown || strcmp(shown, mode) != 0) {
 			lv_label_set_text(kb->t9_mode_label, mode);
 		}
 	}
@@ -952,8 +956,11 @@ static lv_obj_t *kb_make_row(lv_obj_t *parent, int height) {
 // Keyboard keys deliberately have no style transition: shift repaints the
 // whole tray at once, and animating every key through the shared material
 // transitions during that repaint was enough to stall the touch loop on the V1.
-// The press feedback stays immediate on this small panel.
-static const lv_style_prop_t kb_no_trans_props[] = {0};
+// The press feedback stays immediate on this small panel. The empty
+// property list below is a local transition that replaces the theme's
+// inherited motion transitions (LVGL's obj_transition_states honours local
+// transitions over added/theme styles).
+static const lv_style_prop_t kb_no_trans_props[] = {LV_STYLE_PROP_INV};
 static lv_style_transition_dsc_t kb_no_trans;
 
 static lv_obj_t *kb_make_key(lv_obj_t *row, int width, lv_event_cb_t cb, void *user) {

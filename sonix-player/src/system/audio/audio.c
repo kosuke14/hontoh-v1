@@ -3340,6 +3340,20 @@ static bool xfade_open_incoming(xfade_incoming_t *xf, const char *filepath, int 
 				return false;
 			}
 		}
+		// An E-AC-3 incoming track -- the carrier every Atmos/JOC stream
+		// arrives in -- would be decoded inside Track A's turns from the moment
+		// the overlap begins: the JOC renderer plus a second decoder cannot
+		// meet the 32 ms turn on this single core, and the whole overlap -- the
+		// last seconds of every Atmos track -- would come out as a run of gaps.
+		// Plain AC-3 is cheap enough to keep its crossfade. For the refused
+		// case the transition falls back to the ordinary hand-over, which costs
+		// nothing and misses nothing.
+		if (decoder_is_eac3(dec)) {
+			fprintf(stderr, "audio[%ld]: crossfade: '%s' is E-AC-3/JOC; a second renderer cannot share the turn\n",
+					log_ms(), filepath);
+			decoder_close(dec);
+			return false;
+		}
 		int ch = decoder_channels(dec);
 		int sr = decoder_sample_rate(dec);
 		if (ch < 1 || ch > 2 || sr <= 0) {
@@ -3521,8 +3535,19 @@ static int xfade_pull_s32_cb(void *user, int32_t *dst, int max_frames) {
 	return got;
 }
 
+// True while the track whose turns would host the crossfade is an E-AC-3/JOC
+// one. Set by play_decoded_file() (and cleared by the WAV path), both on the
+// playback thread, so the read below needs no lock. The overlap decodes the
+// incoming track inside these turns, and two Atmos renderers -- or one plus
+// any other decoder -- cannot meet the 32 ms turn on this single core: see
+// xfade_open_incoming() for the incoming half of the same guard.
+static bool xfade_out_is_ec3;
+
 static bool xfade_should_allow(double total_secs, bool passthrough, double speed) {
 	if (!audio_crossfade_active() || passthrough) {
+		return false;
+	}
+	if (xfade_out_is_ec3) {
 		return false;
 	}
 	if (speed < 0.999 || speed > 1.001) {
@@ -3743,6 +3768,10 @@ static void play_wav_file(const char *filepath) {
 	int64_t initial_bytes = 0;
 	bool from_xfade = false;
 	int carried_rg_q15 = 32768;
+
+	// A WAV track hosts a crossfade normally: it is the E-AC-3/JOC decoders
+	// that cannot share their turns with a second decoder.
+	xfade_out_is_ec3 = false;
 
 	if (xfade_carry.open && xfade_carry.is_wav && strcmp(xfade_carry.path, filepath) == 0) {
 		f = xfade_carry.wav_f;
@@ -4690,6 +4719,9 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	// ADTS and local/kept Atmos .m4a files look like AAC MP4 until opened.
 	bool ec3_turn = decoded_format_is_ec3(decoder_format(dec));
 	bool eac3_track = decoder_is_eac3(dec);
+	// An E-AC-3/JOC track does not host a crossfade: the overlap would decode
+	// a second track inside its turns. See xfade_should_allow().
+	xfade_out_is_ec3 = ec3_turn;
 	snd_pcm_uframes_t chunk_frames = playback_chunk_frames(period_size, out_rate, decim_factor, ec3_turn);
 	int64_t ec3_credit_us = 0; // spare decode budget already handed to the interface
 	void *buffer = malloc(chunk_frames * frame_bytes);
@@ -5567,9 +5599,9 @@ static void play_file(const char *filepath) {
 }
 
 static void *playback_thread_func(void *arg) {
-	// The name, and only the name -- not thread_be_background(), which also puts
-	// the caller on SCHED_IDLE, and this is the one thread that must never wait
-	// behind anything. /proc/self/task/*/comm is what the watchdog's dump
+	// The name, and only the name -- the background helpers would drop this
+	// thread down the CFS levels, and this is the one thread that must never
+	// wait behind anything. /proc/self/task/*/comm is what the watchdog's dump
 	// prints, and a stall report that says "sonix_player_ho" three times over
 	// does not say which thread stopped.
 	prctl(PR_SET_NAME, "playback", 0, 0, 0);

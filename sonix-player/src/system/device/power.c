@@ -2534,29 +2534,14 @@ void power_init(const power_config_t *cfg, lv_display_t *disp) {
 	if (g_cfg.brightness > brightness_max()) {
 		g_cfg.brightness = brightness_max();
 	}
-	// The two cases that need this line, in one place. An ordinary boot may be
-	// coming up over a panel a previous run left blanked, so the panel is
-	// unblanked unconditionally. A boot out of the charging screen is the other
-	// case: the panel was blanked at some point during this process, but the
-	// charging screen has since put it back up in the order this file documents
-	// (frame on the glass, then the light) with the charge frame still on the
-	// fb pages -- re-writing UNBLANK here would reset the glass to white behind
-	// a lit backlight, before the interface's first frame has been drawn.
-	if (g_cfg.panel_up) {
-		g_panel_blanked = false;
-	} else {
-		// On an ordinary boot the boot splash has already left the panel
-		// unblanked with a picture on the glass. Writing FB_BLANK_UNBLANK to a
-		// panel that is already unblanked re-initialises the SLCD and resets
-		// it to white -- the white flash at startup. Only blank a panel that
-		// really is blanked (a previous run left it off).
-		long blank = g_cfg.blank_path ? read_long_from_file(g_cfg.blank_path) : FB_BLANK_UNBLANK;
-		if (blank == FB_BLANK_UNBLANK) {
-			g_panel_blanked = false;
-		} else {
-			screen_power(true); // make sure the panel is unblanked (in case a prior run left it off)
-		}
-	}
+	// The boot splash (or the charging screen, when it handed off a lit panel)
+	// already initialized this SLCD and left a frame on its glass. Do not read
+	// the fb blank node here: on this firmware it can be unreadable even though
+	// the panel is live, and the failed read used to be mistaken for "blank".
+	// Writing UNBLANK in response resets the SLCD to white. Real screen wakes
+	// still use screen_power(true) in power_screen_on(), where the backlight is
+	// held down and a fresh frame is pushed after the panel settles.
+	g_panel_blanked = false;
 	backlight_write(g_cfg.brightness);
 
 

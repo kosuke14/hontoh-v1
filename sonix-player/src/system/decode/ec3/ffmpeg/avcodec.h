@@ -83,7 +83,14 @@ typedef struct AVCodecContext {
 	int seek_preroll;
 	int initial_padding;
 	int trailing_padding;
+	/* Reusable per-channel PCM planes for the vendored AC-3/E-AC-3 decoder.
+	 * ff_get_buffer() fills these once per layout and ec3_planes_free()
+	 * releases them with the decoder, avoiding 6-8 malloc/free pairs per AU
+	 * on the audio thread. */
+	void *ec3_planes[AV_NUM_DATA_POINTERS];
+	int ec3_plane_bytes;
 } AVCodecContext;
+void ec3_planes_free(AVCodecContext *avctx);
 
 typedef struct AVPacket { const uint8_t *data; int size; } AVPacket;
 

@@ -210,6 +210,7 @@ void ec3dec_close(ec3dec_t *d)
 	if (!d)
 		return;
 	drop_frame(d);
+	ec3_planes_free(&d->avctx);
 	ec3_ac3_end(&d->avctx);
 	av_channel_layout_uninit(&d->avctx.ch_layout);
 	free(d->avctx.priv_data);

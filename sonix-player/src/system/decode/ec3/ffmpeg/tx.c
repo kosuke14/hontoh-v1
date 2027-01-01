@@ -337,6 +337,19 @@ static const FFTXCodelet * const ff_tx_null_list[] = {
     NULL,
 };
 
+/* The float transform family is not linked into this build: the vendored
+ * decoder is compiled with USE_FIXED=1, av_tx_init() is only ever called with
+ * AV_TX_INT32_MDCT (ac3dec.c), and so tx_float.c is kept out of EC3_SRCS.
+ * Its codelet list must still resolve for the dispatcher, the way the double
+ * family's does in tx_stub.c. A float request now fails with AVERROR(ENOSYS)
+ * instead of linking ~4 MB of twiddle tables and ~70 KB of codelets.
+ *
+ * The definition is weak: tests/hostplay.mk still compiles tx_float.c for
+ * its E-AC-3 playback variant, and a strong definition there overrides this
+ * stub, so both link layouts work with no duplication. */
+__attribute__((weak))
+const FFTXCodelet * const ff_tx_codelet_list_float_c[] = { NULL };
+
 /* Array of all compiled codelet lists. Order is irrelevant. */
 static const FFTXCodelet * const * const codelet_list[] = {
     ff_tx_codelet_list_float_c,

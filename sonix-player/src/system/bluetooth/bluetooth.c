@@ -15,6 +15,7 @@
 #include <strings.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -766,6 +767,20 @@ static void child_detach_from_player(long open_max, bool redirect_stdio) {
 	}
 }
 
+// A forked child inherits the scheduling class of the thread that forked it,
+// across execve as well. The Bluetooth daemons are started from the worker,
+// which runs below the interface on purpose -- but bluetoothd managing the HCI
+// link at that weight (or, when the worker still used SCHED_IDLE, in the idle
+// class) cannot meet its own deadlines and the stack starves. Every child
+// therefore starts back at the process default. Best effort: a failure leaves
+// the inherited level, which is merely slower, never broken.
+static void child_reset_scheduling(void) {
+	struct sched_param sp;
+	memset(&sp, 0, sizeof(sp));
+	sched_setscheduler(0, SCHED_OTHER, &sp);
+	setpriority(PRIO_PROCESS, 0, 0);
+}
+
 // Starts a daemon and lets go of it. The double fork is what keeps it out of
 // this process's children: the player must never have to reap a daemon it is
 // not watching, and a daemon must never die because the player restarted.
@@ -787,6 +802,7 @@ static bool spawn_daemon(const char *path, char *const argv[]) {
 			_exit(0); // the middle process leaves at once; init adopts the daemon
 		}
 		setsid();
+		child_reset_scheduling();
 		child_detach_from_player(open_max, true);
 		execv(path, argv);
 		_exit(127);
@@ -817,6 +833,7 @@ static int run_and_wait(const char *path, char *const argv[], int timeout_ms) {
 		return -1;
 	}
 	if (pid == 0) {
+		child_reset_scheduling();
 		child_detach_from_player(open_max, true);
 		execv(path, argv);
 		_exit(127);
@@ -4793,7 +4810,15 @@ static void stream_stuck_check(const char *mac) {
 
 static void *bluetooth_worker(void *arg) {
 	(void)arg;
-	thread_be_background("bluetooth");
+	// Below the interface, but never in SCHED_IDLE. The worker drives the
+	// bring-up (a dozen D-Bus round trips with deadlines), the device-list
+	// refresh and every connect; an idle-class worker gets under half a
+	// percent of the core whenever anything else is runnable, so every wait
+	// deadline here tripped and the stack came up empty (1.0.10). Nice 10
+	// keeps it below the interface while it always runs. It also matters for
+	// the daemons: they are forked from this thread and inherit its class,
+	// so bluetoothd and bluealsa came up idle-class with the worker.
+	thread_be_low_priority("bluetooth");
 
 	uint32_t last_poll = 0;
 

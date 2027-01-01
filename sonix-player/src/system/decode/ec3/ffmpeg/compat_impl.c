@@ -201,13 +201,32 @@ int ff_get_buffer(AVCodecContext *avctx, AVFrame *frame, int flags) {
 	if (bytes <= 0) {
 		return -1;
 	}
-	frame->extended_data = frame->data;
-	for (int ch = 0; ch < avctx->ch_layout.nb_channels && ch < AV_NUM_DATA_POINTERS; ch++) {
-		frame->data[ch] = av_mallocz(bytes / avctx->ch_layout.nb_channels + 1);
-		if (!frame->data[ch]) {
-			return -1;
+	int channels = avctx->ch_layout.nb_channels;
+	if (channels <= 0 || channels > AV_NUM_DATA_POINTERS) {
+		return -1;
+	}
+	int plane_bytes = bytes / channels + 1;
+	if (avctx->ec3_plane_bytes < plane_bytes) {
+		for (int ch = 0; ch < channels; ch++) {
+			void *grown = av_mallocz(plane_bytes);
+			if (!grown) {
+				return -1;
+			}
+			av_free(avctx->ec3_planes[ch]);
+			avctx->ec3_planes[ch] = grown;
 		}
-		frame->linesize[ch] = bytes / avctx->ch_layout.nb_channels;
+		avctx->ec3_plane_bytes = plane_bytes;
+	}
+	frame->extended_data = frame->data;
+	for (int ch = 0; ch < channels; ch++) {
+		if (!avctx->ec3_planes[ch]) {
+			avctx->ec3_planes[ch] = av_mallocz(plane_bytes);
+			if (!avctx->ec3_planes[ch]) {
+				return -1;
+			}
+		}
+		frame->data[ch] = avctx->ec3_planes[ch];
+		frame->linesize[ch] = plane_bytes - 1;
 	}
 	return 0;
 }
@@ -225,13 +244,27 @@ int ff_side_data_update_matrix_encoding(AVFrame *frame, int matrix_encoding) {
 	return 0;
 }
 
-/* Release the planes ff_get_buffer() allocated for one frame. */
+/* The frame planes belong to the codec context and are reused across frames
+ * (see ff_get_buffer / ec3_planes_free); detach this frame from them. */
 void ec3_frame_unref(AVFrame *frame)
 {
 	for (int ch = 0; ch < AV_NUM_DATA_POINTERS; ch++) {
-		av_free(frame->data[ch]);
 		frame->data[ch] = NULL;
+		frame->linesize[ch] = 0;
 	}
+	frame->extended_data = frame->data;
+	frame->nb_samples = 0;
+}
+
+void ec3_planes_free(AVCodecContext *avctx)
+{
+	if (!avctx) {
+		return;
+	}
+	for (int ch = 0; ch < AV_NUM_DATA_POINTERS; ch++) {
+		av_freep(&avctx->ec3_planes[ch]);
+	}
+	avctx->ec3_plane_bytes = 0;
 }
 
 /* ---- libavutil/mathematics: the Bessel function kbdwin needs ------------- */

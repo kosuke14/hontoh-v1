@@ -480,7 +480,10 @@ static void *playout_worker(void *arg) {
 	if (rt > 0) {
 		thread_be_realtime("btrxplay", rt);
 	} else {
-		thread_be_background("btrxplay");
+		// Nice 10, not SCHED_IDLE: this thread still has a packet deadline
+		// when real time is switched off, and an idle-class thread barely
+		// runs while anything else is on the core.
+		thread_be_low_priority("btrxplay");
 	}
 
 	unsigned chunk = (unsigned)config_get_int("bluetooth", "receiver_output_ms", OUTPUT_MS_DEFAULT);
@@ -1033,10 +1036,11 @@ static void *capture_worker(void *arg) {
 	}
 	// Not background: this thread IS the playback path while the mode is on, and
 	// a capture PCM that is not drained on time overruns, which is heard as
-	// stuttering rather than as a delay. SCHED_IDLE yields to anything else on
-	// the core, while bluealsa's own decoder runs at FIFO 12 on the other side of
-	// the same buffer, so frames decoded while the interface draws land in a ring
-	// nobody is emptying ("bluealsa: W: Dropping PCM frames: PCM overrun").
+	// stuttering rather than as a delay. An idle-class thread yields to
+	// anything else on the core, while bluealsa's own decoder runs at FIFO 12
+	// on the other side of the same buffer, so frames decoded while the
+	// interface draws land in a ring nobody is emptying ("bluealsa: W:
+	// Dropping PCM frames: PCM overrun").
 	//
 	// 10 is the same policy and priority as the player's own playback thread,
 	// because in this mode it is the same job. It is a setting because whether
@@ -1046,12 +1050,12 @@ static void *capture_worker(void *arg) {
 	//   [bluetooth]
 	//   receiver_rt_priority = 10   below bluealsa's decoder (FIFO 12)
 	//                        = 13   above it
-	//                        = 0    no real-time at all
+	//                        = 0    no real-time at all (CFS nice 10)
 	int rt = (int)config_get_int("bluetooth", "receiver_rt_priority", 10);
 	if (rt > 0) {
 		thread_be_realtime("btreceive", rt);
 	} else {
-		thread_be_background("btreceive");
+		thread_be_low_priority("btreceive");
 	}
 
 	char mac[BT_MAC_MAX];

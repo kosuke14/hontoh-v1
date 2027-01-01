@@ -176,12 +176,18 @@ accent changes repaint every adopting page automatically.
   including during crossfades.
 
 ### Developer options: CPU overclock and 60 fps UI (1.0.9 update)
-- Developer options now has a **CPU overclock** switch (off by default). The
-  X1600E runs at 800 MHz stock; enabling it reprograms the CPM clock tree at
-  the next start so the CPU runs at 1.2 GHz (the highest operating point in the
-  stock X1600 device tree) while L2 cache runs at 600 MHz and DDR/AHB/APB stay
-  at their stock clocks. This removes the CPU-side ceiling on LVGL frame
-  rendering for a smoother 60 fps interface.
+- Developer options has a **CPU overclock** switch (off by default). The
+  X1600E is an asymmetric dual-core SoC: the primary XBurst1 core is rated at
+  1.0 GHz (the stock device tree's top operating point is 1.2 GHz) and the
+  V1's stock firmware runs that core at 800 MHz, while the secondary XBurst0
+  real-time/security core runs at its stock 240 MHz and is not changed.
+  Enabling the switch reprograms the CPM clock tree for the XBurst1 core at
+  the next start to 1.5 GHz — beyond the SoC's rating, hence opt-in only —
+  while L2 cache runs at 500 MHz (under the SDK's 650 MHz limit) and
+  DDR/AHB/APB stay at their stock clocks. This removes the CPU-side ceiling on
+  LVGL frame rendering for a smoother 60 fps interface.
 - The switch is applied after a restart and shows a confirmation popup saying
-  so. A trial guard automatically disables the overclock on the next start if
-  a boot fails to reach the stability confirmation window (10 seconds).
+  so. The trial marker is written to the card before the clock switch, and
+  automatically disables the overclock on the next start if a boot fails to
+  reach the stability confirmation window (10 seconds) — so a hang right
+  after the switch itself cannot loop.

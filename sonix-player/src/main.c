@@ -1639,7 +1639,12 @@ static lv_display_t *try_panned_display(void) {
 	}
 
 	lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
-	lv_display_set_buffers(disp, fb_mem, fb_mem + fb_page_size, (uint32_t)fb_page_size,
+	// buf1 is LVGL's initial draw buffer (buf_act starts at buf1). Keep page 0,
+	// where the boot logo is still being scanned out, untouched until the first
+	// complete UI frame has been rendered into page 1 and the flush pans to it.
+	// The flush callback identifies the page by its address, so subsequent
+	// direct-mode flips continue to alternate normally with this order.
+	lv_display_set_buffers(disp, fb_mem + fb_page_size, fb_mem, (uint32_t)fb_page_size,
 						   LV_DISPLAY_RENDER_MODE_DIRECT);
 	lv_display_set_flush_cb(disp, fb_pan_flush_cb);
 	fb_display = disp;

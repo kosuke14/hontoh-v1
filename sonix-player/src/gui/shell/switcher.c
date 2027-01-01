@@ -184,6 +184,9 @@ static void load_screen_mode(lv_obj_t *target_screen, int direction);
 static void load_screen_instant(lv_obj_t *target_screen);
 static bool page_transition_suppressed;
 static bool page_transition_fade_only_pending;
+// LVGL starts on its default empty screen. The first real page is the boot
+// handoff, not navigation, so do not snapshot/fade that empty screen over it.
+static bool page_transition_first_load = true;
 
 void switcher_transition_fade_only_next(void) { page_transition_fade_only_pending = true; }
 
@@ -878,7 +881,7 @@ static void load_screen_mode(lv_obj_t *target_screen, int direction) {
 	theme_notify_screen_shown(target_screen);
 
 	lv_obj_t *current_screen = lv_screen_active();
-	bool animate = current_screen && target_screen && current_screen != target_screen &&
+	bool animate = !page_transition_first_load && current_screen && target_screen && current_screen != target_screen &&
 				   !page_transition_suppressed && page_transition_allowed();
 	page_transition_clear();
 	int slide_dir = fade_only ? PAGE_TRANSITION_FADE_ONLY : direction;
@@ -897,6 +900,7 @@ static void load_screen_mode(lv_obj_t *target_screen, int direction) {
 	}
 
 	lv_screen_load(target_screen);
+	page_transition_first_load = false;
 
 	if (!animate || !old_snapshot) {
 		if (old_snapshot) {

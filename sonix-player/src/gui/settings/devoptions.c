@@ -338,8 +338,12 @@ static void screen_unloaded_cb(lv_event_t *e) {
 void devoptions_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(devoptions_screen, cfg, "developer_options");
 
-	// Performance: the X1600E runs at 800 MHz stock; 1.2 GHz is its top SDK
-	// operating point. Off by default and applied only after a restart.
+	// Performance: the X1600E is rated at 1.0 GHz and the stock device tree's
+	// top operating point is 1.2 GHz, but the V1's stock firmware runs the
+	// core at 800 MHz. This switch offers a beyond-spec 1.5 GHz target with
+	// the L2 cache at 500 MHz. Off by default and applied only after a
+	// restart, with a boot guard that reverts to the stock clock if the
+	// overclocked start does not confirm.
 	lv_obj_t *overclock_row =
 		settingsrow_toggle(container, "devoptions_cpu_overclock", &cpu_overclock_switch, cpu_overclock_toggled_cb);
 	settingsrow_add_accent_icon(overclock_row, &icon_monitor);

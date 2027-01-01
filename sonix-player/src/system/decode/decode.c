@@ -892,6 +892,21 @@ static jocdec_t *ec3_joc_open_for(decoder_t *dec, const unsigned char *au, int l
 	return joc;
 }
 
+// The JOC renderer has failed for good -- a corrupt access unit, or an
+// allocation it could not recover from. Ending the stream turned one bad
+// frame into a stopped player (and the cut-short bookkeeping parked the
+// queue), so the renderer is retired instead: the plain E-AC-3 decoder opened
+// alongside it has decoded nothing yet, so it picks the stream up at the
+// current access unit. The 5.1 bed keeps playing; only the objects stop being
+// rendered. `joc_drained` is set as well so no JOC branch can run again even
+// if a later state read sees one.
+static void ec3_joc_abandon(jocdec_t **joc, bool *joc_drained) {
+	fprintf(stderr, "decode: the JOC renderer failed; the rest of the stream plays as the plain E-AC-3 bed\n");
+	jocdec_close(*joc);
+	*joc = NULL;
+	*joc_drained = true;
+}
+
 // Pulls one block of stereo PCM from the JOC queue into the state's shared
 // short buffer. The buffer holds 2 channels; pcm_cap counts samples.
 static bool joc_pull_pcm(jocdec_t *joc, short **pcm, int *pcm_cap, int *pcm_frames) {
@@ -1018,9 +1033,13 @@ static bool ec3_fill(decoder_t *dec) {
 			}
 		}
 		if (s->joc) {
-			if (!jocdec_send(s->joc, s->frame, len))
-				return false;
-			continue;
+			if (!jocdec_send(s->joc, s->frame, len)) {
+				// The renderer gave up on this access unit; the base decoder
+				// below takes the same one over from here.
+				ec3_joc_abandon(&s->joc, &s->joc_drained);
+			} else {
+				continue;
+			}
 		}
 
 		const int16_t *pcm = NULL;
@@ -1154,9 +1173,13 @@ static bool ec3stream_fill(decoder_t *dec) {
 			}
 		}
 		if (s->joc) {
-			if (!jocdec_send(s->joc, s->au, len))
-				return false;
-			goto next_loop;
+			if (!jocdec_send(s->joc, s->au, len)) {
+				// The renderer gave up on this access unit; the base decoder
+				// below takes the same one over from here.
+				ec3_joc_abandon(&s->joc, &s->joc_drained);
+			} else {
+				goto next_loop;
+			}
 		}
 
 		const int16_t *pcm = NULL;
@@ -1250,9 +1273,13 @@ static bool mp4ec3_fill(decoder_t *dec) {
 			}
 		}
 		if (s->joc) {
-			if (!jocdec_send(s->joc, s->au, (size_t)n))
-				return false;
-			continue;
+			if (!jocdec_send(s->joc, s->au, (size_t)n)) {
+				// The renderer gave up on this access unit; the base decoder
+				// below takes the same one over from here.
+				ec3_joc_abandon(&s->joc, &s->joc_drained);
+			} else {
+				continue;
+			}
 		}
 
 		const int16_t *pcm = NULL;

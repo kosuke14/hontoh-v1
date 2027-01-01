@@ -1502,7 +1502,7 @@ void btstack_refresh_audio(void) {
 	pthread_mutex_lock(&lock);
 	pcm_count = count;
 	for (int i = 0; i < count; i++) {
-		snprintf(pcm_addr[i], BT_ADDR_MAX, "%s", found[i]);
+		memcpy(pcm_addr[i], found[i], BT_ADDR_MAX); // same-size char arrays
 	}
 	// A receive PCM that was not there a moment ago, or is another device's, is
 	// a new one however it came to be known: this refresh is the only way the
@@ -1512,7 +1512,7 @@ void btstack_refresh_audio(void) {
 	}
 	rx_count = count_rx;
 	for (int i = 0; i < count_rx; i++) {
-		snprintf(rx_addr[i], BT_ADDR_MAX, "%s", found_rx[i]);
+		memcpy(rx_addr[i], found_rx[i], BT_ADDR_MAX); // same-size char arrays
 	}
 	media_sync_owner_locked();
 	pthread_mutex_unlock(&lock);

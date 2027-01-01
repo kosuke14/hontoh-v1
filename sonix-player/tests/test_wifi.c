@@ -61,6 +61,8 @@ void clock_network_sync(void) {}
 void ota_auto_link_online(void) {}
 
 void thread_be_background(const char *name) { (void)name; }
+/* 1.0.10 moved the worker to the low-priority level; the stub moves with it. */
+void thread_be_low_priority(const char *name) { (void)name; }
 
 void deadline_in_ms(struct timespec *out, unsigned int ms) {
 	clock_gettime(CLOCK_REALTIME, out);

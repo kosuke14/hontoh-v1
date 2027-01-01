@@ -271,7 +271,12 @@ EC3_SRCS := $(EC3_DIR)/ec3dec.c $(addprefix $(EC3_DIR)/ffmpeg/,\
 	ac3.c ac3_parser.c ac3dec.c ac3dec_data.c ac3dsp.c ac3tab.c \
 	bswapdsp.c compat_impl.c crc.c eac3_data.c fixed_dsp.c float_dsp.c \
 	fmtconvert.c kbdwin.c lfg.c mathtables.c md5.c parser_stub.c reverse.c tx.c \
-	tx_float.c tx_int32.c tx_stub.c vlc.c)
+	tx_int32.c tx_stub.c vlc.c)
+# tx_float.c is deliberately not built: with USE_FIXED=1 every build of this
+# decoder (host, web, wasm, target) transforms through AV_TX_INT32_MDCT only,
+# and tx.c carries an empty ff_tx_codelet_list_float_c stub in its place.
+# Compiling the float family would add ~70 KB of code and ~4 MB of twiddle
+# tables (common symbols) that nothing can reach.
 EC3_HOST_OBJS = $(EC3_SRCS:src/%.c=build_host/%.o)
 EC3_WEB_OBJS = $(EC3_SRCS:src/%.c=build_web/%.o)
 EC3_TARGET_OBJS = $(EC3_SRCS:src/%.c=build_target/%.o)

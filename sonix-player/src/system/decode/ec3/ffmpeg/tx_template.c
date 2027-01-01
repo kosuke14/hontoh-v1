@@ -29,6 +29,18 @@
 #define TABLE_DEF(name, size) \
     DECLARE_ALIGNED(32, TXSample, TX_TAB(ff_tx_tab_ ##name))[size]
 
+/* Split-radix twiddle tables. Upstream carries every power of two up to
+ * 2097152, which alone is ~4 MB of BSS per compiled type (float and int32),
+ * nearly all of it never touched: the AC-3/E-AC-3 decoder here only creates
+ * inverse MDCTs of length 128 and 256, whose largest sub-FFT needs the
+ * len-128 table. The cap stays at 1024 -- eight times above what any MDCT in
+ * this decoder asks for -- so a future larger transform still initializes
+ * fast, and lengths above the cap degrade to upstream's generic fallbacks
+ * (PFA composition of the small codelets, then the naive O(n^2) codelet) or
+ * fail cleanly; they can never read a missing table, because the SR codelet
+ * that would index one is gone and ff_tx_init_tabs() clamps its index.
+ * This trims ~4.19 MB of common symbols per type (~8.38 MB across
+ * tx_float.o and tx_int32.o) down to ~2 KB per type. */
 #define SR_POW2_TABLES \
     SR_TABLE(8)        \
     SR_TABLE(16)       \
@@ -38,17 +50,6 @@
     SR_TABLE(256)      \
     SR_TABLE(512)      \
     SR_TABLE(1024)     \
-    SR_TABLE(2048)     \
-    SR_TABLE(4096)     \
-    SR_TABLE(8192)     \
-    SR_TABLE(16384)    \
-    SR_TABLE(32768)    \
-    SR_TABLE(65536)    \
-    SR_TABLE(131072)   \
-    SR_TABLE(262144)   \
-    SR_TABLE(524288)   \
-    SR_TABLE(1048576)   \
-    SR_TABLE(2097152)   \
 
 #define SR_TABLE(len) \
     TABLE_DEF(len, len/4 + 1);
@@ -149,7 +150,13 @@ av_cold void TX_TAB(ff_tx_init_tabs)(int len)
 {
     int factor_2 = ff_ctz(len);
     if (factor_2) {
+        /* The tables end at the SR cap (see SR_POW2_TABLES); a length whose
+         * power-of-two part is larger has no codelet and never transforms,
+         * but clamp the index anyway so nothing can walk past the arrays. */
         int idx = factor_2 - 3;
+        int last = FF_ARRAY_ELEMS(sr_tabs_init_funcs) - 1;
+        if (idx > last)
+            idx = last;
         for (int i = 0; i <= idx; i++)
             ff_thread_once(&sr_tabs_init_once[i],
                             sr_tabs_init_funcs[i]);
@@ -717,17 +724,9 @@ DECL_SR_CODELET(128,64,32)
 DECL_SR_CODELET(256,128,64)
 DECL_SR_CODELET(512,256,128)
 DECL_SR_CODELET(1024,512,256)
-DECL_SR_CODELET(2048,1024,512)
-DECL_SR_CODELET(4096,2048,1024)
-DECL_SR_CODELET(8192,4096,2048)
-DECL_SR_CODELET(16384,8192,4096)
-DECL_SR_CODELET(32768,16384,8192)
-DECL_SR_CODELET(65536,32768,16384)
-DECL_SR_CODELET(131072,65536,32768)
-DECL_SR_CODELET(262144,131072,65536)
-DECL_SR_CODELET(524288,262144,131072)
-DECL_SR_CODELET(1048576,524288,262144)
-DECL_SR_CODELET(2097152,1048576,524288)
+/* Codelets and tables above 1024 are trimmed: see SR_POW2_TABLES. A length
+ * beyond the cap finds no codelet and av_tx_init() returns AVERROR(ENOSYS)
+ * instead of running. */
 
 static av_cold int TX_NAME(ff_tx_fft_init)(AVTXContext *s,
                                            const FFTXCodelet *cd,
@@ -2153,17 +2152,7 @@ const FFTXCodelet * const TX_NAME(ff_tx_codelet_list)[] = {
     &TX_NAME(ff_tx_fft256_ns_def),
     &TX_NAME(ff_tx_fft512_ns_def),
     &TX_NAME(ff_tx_fft1024_ns_def),
-    &TX_NAME(ff_tx_fft2048_ns_def),
-    &TX_NAME(ff_tx_fft4096_ns_def),
-    &TX_NAME(ff_tx_fft8192_ns_def),
-    &TX_NAME(ff_tx_fft16384_ns_def),
-    &TX_NAME(ff_tx_fft32768_ns_def),
-    &TX_NAME(ff_tx_fft65536_ns_def),
-    &TX_NAME(ff_tx_fft131072_ns_def),
-    &TX_NAME(ff_tx_fft262144_ns_def),
-    &TX_NAME(ff_tx_fft524288_ns_def),
-    &TX_NAME(ff_tx_fft1048576_ns_def),
-    &TX_NAME(ff_tx_fft2097152_ns_def),
+    /* Power-of-two codelets above 1024 are trimmed: see SR_POW2_TABLES. */
 
     /* Prime factor codelets */
     &TX_NAME(ff_tx_fft3_ns_def),

@@ -12,6 +12,8 @@
 #include "src/system/core/config.h"
 
 // Ingenic X1600E clock generation unit (CPM), physical address 0x10000000.
+// The X1600E is asymmetric dual-core: this clock tree drives only the primary
+// XBurst1 core; the secondary XBurst0 real-time/security core stays at 240 MHz.
 //
 // Register layout and the switch sequence are taken from the vendor X1600
 // U-Boot SDK (u-boot/arch/mips/cpu/xburst/x1600/{pllsetting.c,
@@ -32,10 +34,13 @@
 //   CPCSR  0xD4 busy/ready flags
 //
 // Stock boot: APLL = 800 MHz (CPU, L2C = /2), MPLL = 1400 MHz (DDR = /4,
-// AHB0/AHB2 = /5, APB = /10). The overclock changes only APLL to 1200 MHz and
-// leaves MPLL, DDR, AHB and APB untouched so only the CPU and L2 cache speed
-// up. The sequence parks the bus dividers on the 24 MHz crystal first, which
-// is how the vendor bootloader safely reprograms a PLL on this SoC.
+// AHB0/AHB2 = /5, APB = /10). The X1600E's primary XBurst1 core is rated at
+// 1.0 GHz (the secondary XBurst0 core is not touched) and the stock OPP table
+// tops out at 1.2 GHz; the overclock goes beyond that to 1.5 GHz. It changes
+// only APLL and leaves MPLL, DDR, AHB and APB untouched so only the CPU and
+// L2 cache speed up (L2C at /3 = 500 MHz, under the SDK's 650 MHz L2 limit).
+// The sequence parks the bus dividers on the 24 MHz crystal first, which is
+// how the vendor bootloader safely reprograms a PLL on this SoC.
 
 #define CPM_PHYS_BASE 0x10000000UL
 #define CPM_MAP_SIZE 0x1000U
@@ -65,14 +70,26 @@
 #define CPXPCR_DEFAULT_BITS ((1U << 7) | (1U << 6))
 
 #define X1600_EXT_HZ 24000000ULL
+// X1600E operating points: 1.0 GHz per the Ingenic/Lumissil datasheet (some
+// marketing material says up to 1.2 GHz), 1.2 GHz as the top OPP in the stock
+// device tree, 800 MHz as what the stock V1/R1 firmware actually runs, and
+// the beyond-spec target this module offers.
+#define X1600_RATED_HZ 1000000000ULL
+#define X1600_TOP_OPP_HZ 1200000000ULL
 #define X1600_STOCK_HZ 800000000ULL
-#define X1600_OVERCLOCK_HZ 1200000000ULL
+#define X1600_OVERCLOCK_HZ 1500000000ULL
 
-// APLL 1200 MHz -> M=50, N=1, OD1=1, OD0=1.
-#define OVERCLOCK_PLL_M 50U
-#define OVERCLOCK_PLL_N 1U
+// APLL 1500 MHz: M=125, N=2, OD1=1, OD0=1 -> 24 MHz * 125 / (2*1*1). FREF is
+// 12 MHz and FVCO 1500 MHz, both inside the SDK U-Boot PLL limits (FREF
+// 1-800 MHz, FVCO 600-2400 MHz).
+#define OVERCLOCK_PLL_M 125U
+#define OVERCLOCK_PLL_N 2U
 #define OVERCLOCK_PLL_OD1 1U
 #define OVERCLOCK_PLL_OD0 1U
+
+// L2C at CPU/3 = 500 MHz at 1.5 GHz, under the SDK's 650 MHz L2 limit
+// (U-Boot MAX_L2_CLK). CPCCR divider fields hold (divisor - 1).
+#define OVERCLOCK_L2DIV 2U
 
 #define CPUCLOCK_WAIT_MS 150
 
@@ -81,6 +98,10 @@
 static bool overclock_active;
 static bool trial_pending;
 static uint64_t trial_started_ms;
+
+// The hardware switch itself, behind a pointer so host tests can stand in for
+// it instead of opening /dev/mem; the default is the real thing.
+static bool (*overclock_switch)(void) = cpuclock_enable_overclock;
 
 static uint64_t mono_ms(void) {
 	struct timespec ts;
@@ -134,6 +155,25 @@ static uint32_t cpu_rate_hz(uint32_t cpccr, uint32_t cpapcr, uint32_t cpmpcr) {
 	return base / ((cpccr & 0xfU) + 1U);
 }
 
+// Divider word for the overclock target: CPU /1, L2C /3, with the stock
+// AHB0/AHB2/APB dividers carried over unchanged.
+static uint32_t overclock_dividers(uint32_t orig_cpccr) {
+	return (orig_cpccr & CPCCR_DIV_PRESERVE) | (OVERCLOCK_L2DIV << CPCCR_L2DIV_SHIFT);
+}
+
+// True when the clocks are already exactly at the overclock target: sclka on
+// APLL, CPU from sclka /1, L2C /3 and APLL programmed for 1.5 GHz. The exact
+// comparison matters: a 1.2 GHz APLL (the stock top OPP, or the target of
+// older firmware) does not count and must be reprogrammed.
+static bool overclock_already_active(uint32_t cpccr, uint32_t cpapcr) {
+	uint32_t sclka_sel = (cpccr >> CPCCR_SEL_SRC_SHIFT) & 3U;
+	uint32_t cpu_sel = (cpccr >> CPCCR_SEL_CPU_SHIFT) & 3U;
+	uint32_t cdiv = (cpccr >> CPCCR_CPUDIV_SHIFT) & 0xfU;
+	uint32_t l2div = (cpccr >> CPCCR_L2DIV_SHIFT) & 0xfU;
+	return sclka_sel == 2U && cpu_sel == 1U && cdiv == 0U && l2div == OVERCLOCK_L2DIV &&
+		   pll_rate_hz(cpapcr) == (uint32_t)X1600_OVERCLOCK_HZ;
+}
+
 // Restores the saved CPCCR after a failed switch. The caller has already put
 // the APLL register back; if the bus was parked on ext this brings it back to
 // the original dividers and sources.
@@ -145,7 +185,7 @@ static void restore_cpccr(volatile uint32_t *cpm, uint32_t orig_cpccr) {
 	wait_mask(cpm, CPM_CPCSR, 0xf0000000U, 0xf0000000U, CPUCLOCK_WAIT_MS);
 }
 
-// Programs APLL to 1200 MHz and switches the CPU/L2 clock onto it. Returns
+// Programs APLL to 1500 MHz and switches the CPU/L2 clock onto it. Returns
 // false with the original clocks restored if any PLL lock or bus switch times
 // out. `cpm` points to the mapped CPM register page.
 static bool program_overclock(volatile uint32_t *cpm, uint64_t *before_hz, uint64_t *after_hz) {
@@ -167,12 +207,7 @@ static bool program_overclock(volatile uint32_t *cpm, uint64_t *before_hz, uint6
 	}
 
 	// Already at the target and wired correctly: nothing to do.
-	uint32_t cur_sclka = (orig_cpccr >> CPCCR_SEL_SRC_SHIFT) & 3U;
-	uint32_t cur_cpu = (orig_cpccr >> CPCCR_SEL_CPU_SHIFT) & 3U;
-	uint32_t cur_cdiv = (orig_cpccr >> CPCCR_CPUDIV_SHIFT) & 0xfU;
-	uint32_t cur_l2div = (orig_cpccr >> CPCCR_L2DIV_SHIFT) & 0xfU;
-	if (cur_sclka == 2U && cur_cpu == 1U && cur_cdiv == 0U && cur_l2div >= 1U &&
-		pll_rate_hz(orig_cpapcr) >= X1600_OVERCLOCK_HZ) {
+	if (overclock_already_active(orig_cpccr, orig_cpapcr)) {
 		overclock_active = true;
 		return true;
 	}
@@ -186,13 +221,13 @@ static bool program_overclock(volatile uint32_t *cpm, uint64_t *before_hz, uint6
 		return false;
 	}
 
-	// 2. Reprogram APLL to 1200 MHz.
+	// 2. Reprogram APLL to 1500 MHz.
 	cpm_write(cpm, CPM_CPAPCR, orig_cpapcr & ~CPXPCR_ENABLE);
 	uint32_t target_pll = pll_register_value(OVERCLOCK_PLL_M, OVERCLOCK_PLL_N, OVERCLOCK_PLL_OD1,
 											 OVERCLOCK_PLL_OD0);
 	cpm_write(cpm, CPM_CPAPCR, target_pll);
 	if (!wait_mask(cpm, CPM_CPAPCR, CPXPCR_LOCK, CPXPCR_LOCK, CPUCLOCK_WAIT_MS)) {
-		fprintf(stderr, "cpuclock: APLL did not lock at 1200 MHz; restoring stock clock\n");
+		fprintf(stderr, "cpuclock: APLL did not lock at 1500 MHz; restoring stock clock\n");
 		cpm_write(cpm, CPM_CPAPCR, orig_cpapcr & ~CPXPCR_ENABLE);
 		cpm_write(cpm, CPM_CPAPCR, orig_cpapcr);
 		wait_mask(cpm, CPM_CPAPCR, CPXPCR_LOCK, CPXPCR_LOCK, CPUCLOCK_WAIT_MS);
@@ -200,9 +235,9 @@ static bool program_overclock(volatile uint32_t *cpm, uint64_t *before_hz, uint6
 		return false;
 	}
 
-	// 3. CPU /1 (=1200 MHz), L2C /2 (=600 MHz, under the 650 MHz limit),
+	// 3. CPU /1 (=1500 MHz), L2C /3 (=500 MHz, under the 650 MHz limit),
 	//    keeping the stock AHB0/AHB2/APB dividers.
-	uint32_t divs = (orig_cpccr & CPCCR_DIV_PRESERVE) | (1U << CPCCR_L2DIV_SHIFT);
+	uint32_t divs = overclock_dividers(orig_cpccr);
 	cpm_write(cpm, CPM_CPCCR, CPCCR_PARK_VALUE | divs);
 	if (!wait_mask(cpm, CPM_CPCSR, 0x7U, 0x0U, CPUCLOCK_WAIT_MS)) {
 		fprintf(stderr, "cpuclock: divider change timed out; restoring stock clock\n");
@@ -289,19 +324,28 @@ void cpuclock_apply_saved_setting(void) {
 		return;
 	}
 
-	if (!cpuclock_enable_overclock()) {
+	// Mark the trial on the card BEFORE touching any clock: if the switch
+	// itself hangs or resets the device, the next start must find the marker
+	// and stay on the stock clock instead of trying the overclock again.
+	config_set_int("system", "cpu_overclock_trial", 1);
+	config_save();
+
+	if (!overclock_switch()) {
+		// The hardware path refused or timed out and put the stock clocks
+		// back, so a hang later in this boot is not the overclock's doing:
+		// clear the marker again.
+		trial_pending = false;
 		config_set_int("system", "cpu_overclock_trial", 0);
 		config_save();
 		overclock_active = false;
 		return;
 	}
 
-	// Remember that this boot has not been confirmed yet. If the device locks
-	// or resets before the timer below fires, the next start turns it off.
+	// The clocks are on the overclock and the marker is on the card. If the
+	// device locks or resets before the timer below fires, the next start
+	// turns it off.
 	trial_pending = true;
 	trial_started_ms = mono_ms();
-	config_set_int("system", "cpu_overclock_trial", 1);
-	config_save();
 }
 
 void cpuclock_confirm_tick(void) {

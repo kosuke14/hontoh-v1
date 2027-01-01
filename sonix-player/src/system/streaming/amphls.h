@@ -52,14 +52,12 @@ typedef struct {
 
 // Picks a variant out of a master playlist: the one whose AUDIO group matches
 // `codec` (enhanced HLS) or whose CODECS attribute matches it (the plain
-// kind), taking the highest bandwidth inside the group -- the top rate of a
-// codec, not a surprise one. Writes the absolute variant URL. False when the
+// kind), taking the highest bandwidth inside the allowed ALAC rate window
+// (Apple lists 24/192 above 24/96 and 24/48). `max_fragment_bytes` drops
+// variants whose fragments cannot fit the player's scratch budget: a
+// 15-second slice at the variant's bandwidth is what one fragment weighs.
+// Zero means no limit. Writes the absolute variant URL; false when the
 // master has no such variant.
-// Picks the variant of `codec` with the highest bandwidth -- for ALAC that
-// is the hi-res one, Apple listing 24/96 above 24/48. `max_fragment_bytes`
-// drops variants whose fragments cannot fit the player's scratch budget:
-// a 15-second slice at the variant's bandwidth is what one fragment weighs.
-// Zero means no limit.
 // The ALAC tier a rendition belongs to, read out of the AUDIO group name
 // ("audio-alac-stereo-96000-24" -> 96000). 0 when the group does not say.
 int amphls_alac_rate(const char *audio_group);
@@ -80,7 +78,7 @@ bool amphls_atmos_enabled(void);
 
 // The ALAC rate window the quality setting asks for: Lossless (quality 2)
 // keeps the rate at or under 48 kHz, Hi-Res Lossless (quality 3) asks for
-// more than it. *cap/*floor are 0 when the side is unlimited.
+// 48,001 through 192,000 Hz. *cap/*floor are 0 when the side is unlimited.
 void amphls_alac_tier(int *cap, int *floor);
 bool amphls_pick_preferred(const char *master_text, const char *master_url, char *variant_url,
 						   size_t variant_size, size_t max_fragment_bytes,

@@ -151,8 +151,11 @@ void ampstream_file_note_wait(ampstream_file_t *file, double have_secs, double w
 // old temporary-file-only behaviour.
 bool ampstream_cache_available(void);
 bool ampstream_cache_active(void);
-// Card cache usage for the settings page: bytes currently kept, the configured
-// ceiling, and the card's free/total space for the free-space bar.
+// Card cache usage for the settings page: bytes kept across every artifact in
+// .local/applemusic-cache (tracks, sidecars, artwork, lyrics, scratch), the
+// configured ceiling (256 MB unless device_config.ini overrides it), and the
+// card's free/total space for the free-space bar. Playback resume state shares
+// the folder but is not counted as cache.
 typedef struct {
 	bool available;
 	unsigned long long used_bytes;
@@ -161,8 +164,10 @@ typedef struct {
 	unsigned long long total_bytes;
 } ampstream_cache_info_t;
 bool ampstream_cache_info(ampstream_cache_info_t *out);
-// Removes cached stream entries from the card. Tracks currently playing from
-// the cache and files being written are left alone.
+// Removes all non-active Apple Music cache artifacts from the card: cached
+// tracks and their sidecars, artwork, lyrics, stale scratch and atomic-write
+// temporaries. Tracks currently playing from the cache, files being written,
+// fresh .part files and playback resume state are left alone.
 void ampstream_cache_clear(void);
 // Called from the GUI poll while an Apple Music track is queued: keeps up to
 // two upcoming entries warming in the persistent cache when the setting is on.

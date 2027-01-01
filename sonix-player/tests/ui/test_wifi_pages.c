@@ -427,8 +427,10 @@ int main(int argc, char **argv) {
 		lv_obj_t *shift_icon = find_image_with_src(manual, &icon_shift);
 		assert(shift_icon);
 		lv_obj_t *shift_btn = lv_obj_get_parent(shift_icon);
+		// Real finger taps can complete faster than the 110 ms press
+		// transition; release immediately so a transition on the key cannot
+		// overlap itself and wedge the UI.
 		lv_obj_send_event(shift_btn, LV_EVENT_PRESSED, NULL);
-		for (int tick = 0; tick < 10; tick++) { lv_tick_inc(16); lv_timer_handler(); }
 		lv_obj_send_event(shift_btn, LV_EVENT_RELEASED, NULL);
 		lv_obj_send_event(shift_btn, LV_EVENT_CLICKED, NULL);
 		for (int tick = 0; tick < 40; tick++) {

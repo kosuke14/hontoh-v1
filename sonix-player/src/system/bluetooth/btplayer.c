@@ -10,6 +10,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/bluetooth/dbuslite.h"
+#include "src/system/core/utils.h"
 #include "src/system/playback/device_state.h"
 
 #define PLAYER_PATH "/org/mpris/MediaPlayer2"
@@ -358,6 +359,10 @@ static void teardown(void) {
 
 static void *worker_func(void *unused) {
 	(void)unused;
+	// The worker is created from the main thread, so without this it would
+	// sit at the interface's own weight. Nice 10: below the interface, never
+	// in the idle class (see bluetooth.c's worker for why not that).
+	thread_be_low_priority("btplayer");
 
 	while (!stopping) {
 		if (!bluetooth_get_enabled()) {
@@ -432,7 +437,6 @@ void btplayer_init(void) {
 		return;
 	}
 	worker_started = true;
-	printf("thread: btplayer runs in the background\n");
 }
 
 void btplayer_stop(void) {

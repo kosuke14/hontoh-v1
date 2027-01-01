@@ -20,6 +20,9 @@
 #include <string.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -43,8 +46,10 @@ __attribute__((weak)) bool storage_sd_writable(void) { return true; }
 // that rendition.
 
 // Playlists and the init segment are text: a master is a few kilobytes, a
-// variant's one line per fifteen-second fragment.
-#define AMP_TEXT_SIZE (256 * 1024)
+// variant's one line per fifteen-second fragment. 128 KB carries well over
+// an hour of 15-second fragments with their long signed URLs, and is freed as
+// soon as the init segment has been parsed.
+#define AMP_TEXT_SIZE (128 * 1024)
 // One media segment is a few seconds of AAC -- a few hundred kilobytes -- or
 // fifteen seconds of 24-bit ALAC: 5.8 MB at 96 kHz, 11 to 12.5 at 192 (the
 // masters declare 6.0 to 6.6 Mbps peak). The segment buffer grows to exactly
@@ -80,11 +85,16 @@ __attribute__((weak)) bool storage_sd_writable(void) { return true; }
 // Same initial reserve as Qobuz/Tidal (streamturn.h); the producer may widen
 // it after measuring the network, as qobuzcache_start() does.
 #define AMP_FILE_PRIME_BYTES STREAM_PREBUFFER
-// Small AAC slices stay in RAM (a fraction of a megabyte); larger ALAC/EC-3
-// slices use the card temp file so no multi-megabyte scratch lives on the heap.
-// An Atmos segment is ~1.4 MB; keeping it mapped from the card instead of on
-// the 55 MB device's heap leaves room for the decoder and UI on E-AC-3.
-#define AMP_RAM_SEGMENT_MAX (768 * 1024)
+// Only small AAC slices stay in RAM; everything from a 256 kbps AAC slice
+// (~480 KB per fifteen seconds) upward, including Atmos (~1.4 MB) and ALAC
+// (5-12 MB), is fetched into the card scratch file and mapped read-only, so no
+// large segment scratch lives on the anonymous heap beside the decoder and UI.
+#define AMP_RAM_SEGMENT_MAX (256 * 1024)
+// The Apple Music bridge only carries source cancellation/state: the producer
+// writes decrypted frames into the local growing file, not into the bridge
+// ring. A tiny valid ring keeps the shared bridge mechanics without the 2x1 MB
+// of never-touched RAM that the HTTP sources need.
+#define AMP_BRIDGE_CAPACITY (4 * 1024)
 // Producer pacing: stay well ahead of playback instead of decrypting the
 // whole track at full speed. The unread tail then remains in the page cache,
 // so the playback thread never has to wait on an SD read, and a segment fetch
@@ -160,8 +170,8 @@ static long amp_last_slow_notice_ms;
 #define AMP_KEY_CACHE 8
 #define AMP_CACHE_PREFIX "ampcache-"
 #define AMP_CACHE_PROTECT_MAX 8
-#define AMP_CACHE_MAX_ENTRIES 256
-#define AMP_CACHE_DEFAULT_MAX_MB 1024
+#define AMP_CACHE_MAX_ENTRIES 64
+#define AMP_CACHE_DEFAULT_MAX_MB 256
 #define AMP_CACHE_MIN_FREE (256LL * 1024LL * 1024LL)
 #define AMP_CACHE_IDX_MAGIC "AMPIDX1\n"
 #define AMP_CACHE_RESUME_MAGIC "AMPRES01"
@@ -1619,17 +1629,17 @@ static bool amp_cache_free_bytes(const char *dir, long long *out) {
 	return true;
 }
 
+static bool amp_cache_sweep_dir(const char *dir);
+
 typedef struct {
 	char path[540];
-	char done[544];
-	char idx[544];
 	long long bytes;
 	time_t mtime;
-} amp_cache_entry_t;
+} amp_cache_artifact_t;
 
 static int amp_cache_entry_cmp(const void *a, const void *b) {
-	const amp_cache_entry_t *ea = a;
-	const amp_cache_entry_t *eb = b;
+	const amp_cache_artifact_t *ea = a;
+	const amp_cache_artifact_t *eb = b;
 	if (ea->mtime < eb->mtime) {
 		return -1;
 	}
@@ -1651,6 +1661,43 @@ static bool amp_cache_is_protected(const amp_source_t *st, const char *path) {
 	return false;
 }
 
+static bool amp_cache_artifact_active(const char *path, time_t mtime) {
+	if (!path || !path[0]) {
+		return false;
+	}
+	char base[600];
+	snprintf(base, sizeof(base), "%.599s", path);
+	static const char *suffixes[] = {".done", ".idx", ".seg", ".part"};
+	for (size_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++) {
+		size_t len = strlen(base), suffix_len = strlen(suffixes[i]);
+		if (len > suffix_len && strcmp(base + len - suffix_len, suffixes[i]) == 0) {
+			base[len - suffix_len] = '\0';
+			break;
+		}
+	}
+	bool active = false;
+	pthread_mutex_lock(&info_lock);
+	for (int i = 0; i < 2 && !active; i++) {
+		if (slot_file_path[i][0]) {
+			char slot_base[600];
+			snprintf(slot_base, sizeof(slot_base), "%.599s", slot_file_path[i]);
+			active = strcmp(base, slot_base) == 0;
+		}
+	}
+	for (int i = 0; i < AMP_CACHE_WRITERS && !active; i++) {
+		if (cache_writers[i].path[0]) {
+			active = strcmp(base, cache_writers[i].path) == 0;
+		}
+	}
+	pthread_mutex_unlock(&info_lock);
+	size_t path_len = strlen(path);
+	if (!active && path_len > 5 && strcmp(path + path_len - 5, ".part") == 0) {
+		time_t now = time(NULL);
+		active = mtime > 0 && now >= mtime && now - mtime < 10 * 60;
+	}
+	return active || growfile_is_growing(base);
+}
+
 static void amp_cache_add_protected(amp_source_t *st, const char *path) {
 	if (!st || !path || !path[0] || !amp_cache_is_path(path) || st->protect_count >= AMP_CACHE_PROTECT_MAX) {
 		return;
@@ -1663,16 +1710,16 @@ static void amp_cache_add_protected(amp_source_t *st, const char *path) {
 	snprintf(st->protect[st->protect_count++], sizeof(st->protect[0]), "%.511s", path);
 }
 
-// Makes room for `need_bytes` of new cache data inside the configured cap and
-// the free-space floor, deleting the least recently used complete entries
-// first. Protected paths (the track being opened and anything queued near it)
-// are never offered for deletion. Returns false when the card still cannot
-// take the track, in which case the caller falls back to a temporary file.
+// Makes room for `need_bytes` inside the configured cap and free-space floor.
+// All regular files in the Apple Music cache directory participate (tracks,
+// sidecars, artwork, lyrics and scratch files), oldest first. Active streams,
+// writers and recent atomic-write .part files are protected.
 static bool amp_cache_make_room(const amp_source_t *st, long need_bytes) {
 	char dir[800];
 	if (!amp_cache_dir_path(dir, sizeof(dir))) {
 		return false;
 	}
+	(void)amp_cache_sweep_dir(dir);
 	if (need_bytes < 0) {
 		need_bytes = 0;
 	}
@@ -1685,14 +1732,16 @@ static bool amp_cache_make_room(const amp_source_t *st, long need_bytes) {
 	if (!d) {
 		return false;
 	}
-	amp_cache_entry_t *entries = calloc(AMP_CACHE_MAX_ENTRIES, sizeof(*entries));
-	int count = 0;
+	amp_cache_artifact_t *entries = NULL;
+	size_t count = 0, capacity = 0;
 	struct dirent *de;
 	while ((de = readdir(d)) != NULL) {
 		const char *name = de->d_name;
-		size_t nlen = strlen(name);
-		if (strncmp(name, AMP_CACHE_PREFIX, strlen(AMP_CACHE_PREFIX)) != 0 || nlen <= 4 ||
-			strcmp(name + nlen - 4, ".amp") != 0) {
+		if (name[0] == '.') {
+			continue;
+		}
+		// Playback resume state shares the directory, but is not cache data.
+		if (strncmp(name, "ampresume", 9) == 0) {
 			continue;
 		}
 		char full[600];
@@ -1704,31 +1753,34 @@ static bool amp_cache_make_room(const amp_source_t *st, long need_bytes) {
 			continue;
 		}
 		long long bytes = (long long)stbuf.st_size;
-		bool complete = amp_cache_complete(full, NULL);
-		bool growing = growfile_is_growing(full);
-		bool protected = amp_cache_is_protected(st, full);
-		if (!complete) {
-			if (!growing && !protected) {
-				// An incomplete entry no producer is writing is a leftover
-				// from a crash or a cancelled download: remove it and its
-				// sidecars so it neither plays nor occupies space.
-				unlink(full);
-				char side[560];
-				amp_cache_sidecar(full, ".done", side, sizeof(side));
-				unlink(side);
-				amp_cache_sidecar(full, ".idx", side, sizeof(side));
-				unlink(side);
-				continue;
+		bool protected = amp_cache_is_protected(st, full) || amp_cache_artifact_active(full, stbuf.st_mtime);
+		size_t name_len = strlen(name);
+		if ((name_len > 5 && strcmp(name + name_len - 5, ".done") == 0) ||
+			(name_len > 4 && strcmp(name + name_len - 4, ".idx") == 0)) {
+			char amp[600];
+			snprintf(amp, sizeof(amp), "%.590s", full);
+			size_t amp_len = strlen(amp);
+			amp[amp_len - (name[name_len - 1] == 'e' ? 5 : 4)] = '\0';
+			struct stat amp_st;
+			if (stat(amp, &amp_st) == 0 && S_ISREG(amp_st.st_mode)) {
+				// The .amp candidate removes its completion/index files as a
+				// group, so an entry is never half-evicted by an older sidecar.
+				protected = true;
 			}
-			total += bytes;
-			continue;
 		}
 		total += bytes;
-		if (entries && count < AMP_CACHE_MAX_ENTRIES && !protected && !growing) {
-			amp_cache_entry_t *e = &entries[count++];
+		if (!protected) {
+			if (count == capacity) {
+				size_t next = capacity ? capacity * 2 : AMP_CACHE_MAX_ENTRIES;
+				amp_cache_artifact_t *grown = realloc(entries, next * sizeof(*entries));
+				if (!grown) {
+					continue;
+				}
+				entries = grown;
+				capacity = next;
+			}
+			amp_cache_artifact_t *e = &entries[count++];
 			snprintf(e->path, sizeof(e->path), "%.539s", full);
-			amp_cache_sidecar(full, ".done", e->done, sizeof(e->done));
-			amp_cache_sidecar(full, ".idx", e->idx, sizeof(e->idx));
 			e->bytes = bytes;
 			e->mtime = stbuf.st_mtime;
 		}
@@ -1738,17 +1790,31 @@ static bool amp_cache_make_room(const amp_source_t *st, long need_bytes) {
 	bool within = cap <= 0 || total + need_bytes <= cap;
 	bool free_ok = !have_free || free_bytes >= (long long)need_bytes + AMP_CACHE_MIN_FREE;
 	if (entries && !(within && free_ok)) {
-		qsort(entries, (size_t)count, sizeof(*entries), amp_cache_entry_cmp);
-		for (int i = 0; i < count && !(within && free_ok); i++) {
-			amp_cache_entry_t *e = &entries[i];
+		qsort(entries, count, sizeof(*entries), amp_cache_entry_cmp);
+		for (size_t i = 0; i < count && !(within && free_ok); i++) {
+			amp_cache_artifact_t *e = &entries[i];
 			if (unlink(e->path) == 0) {
 				total -= e->bytes;
 				if (have_free) {
 					free_bytes += e->bytes;
 				}
 			}
-			unlink(e->done);
-			unlink(e->idx);
+			size_t path_len = strlen(e->path);
+			if (path_len > 4 && strcmp(e->path + path_len - 4, ".amp") == 0) {
+				const char *suffixes[] = {".done", ".idx"};
+				for (size_t j = 0; j < sizeof(suffixes) / sizeof(suffixes[0]); j++) {
+					char side[560];
+					amp_cache_sidecar(e->path, suffixes[j], side, sizeof(side));
+					struct stat side_st;
+					if (stat(side, &side_st) == 0 && S_ISREG(side_st.st_mode) && unlink(side) == 0) {
+						long long side_bytes = (long long)side_st.st_size;
+						total -= side_bytes;
+						if (have_free) {
+							free_bytes += side_bytes;
+						}
+					}
+				}
+			}
 			within = cap <= 0 || total + need_bytes <= cap;
 			free_ok = !have_free || free_bytes >= (long long)need_bytes + AMP_CACHE_MIN_FREE;
 		}
@@ -1937,22 +2003,38 @@ static bool amp_cache_sweep_dir(const char *dir) {
 	struct dirent *de;
 	while ((de = readdir(d)) != NULL) {
 		const char *name = de->d_name;
+		if (name[0] == '.') {
+			continue;
+		}
+		if (strncmp(name, "ampresume", 9) == 0) {
+			continue;
+		}
 		char full[600];
 		if (snprintf(full, sizeof(full), "%s/%s", dir, name) >= (int)sizeof(full)) {
 			continue;
 		}
-		if (strncmp(name, "ampstream-", 10) == 0) {
+		if (strncmp(name, "ampstream-", 10) == 0 && !amp_cache_artifact_active(full, 0)) {
 			unlink(full);
 			continue;
 		}
-		if (strcmp(name, "ampresume.tmp") == 0 || strcmp(name, "ampresume.q.tmp") == 0) {
-			unlink(full);
-			continue;
+		struct stat artifact;
+		if (stat(full, &artifact) == 0 && S_ISREG(artifact.st_mode)) {
+			size_t len = strlen(name);
+			bool scratch = len > 4 && strcmp(name + len - 4, ".seg") == 0;
+			bool part = len > 5 && strcmp(name + len - 5, ".part") == 0;
+			time_t now = time(NULL);
+			if ((scratch || part) && now >= artifact.st_mtime && now - artifact.st_mtime > 10 * 60 &&
+				!amp_cache_artifact_active(full, artifact.st_mtime)) {
+				unlink(full);
+				continue;
+			}
 		}
 		size_t nlen = strlen(name);
 		if (strncmp(name, AMP_CACHE_PREFIX, strlen(AMP_CACHE_PREFIX)) == 0 && nlen > 4 &&
 			strcmp(name + nlen - 4, ".amp") == 0) {
-			if (!amp_cache_complete(full, NULL)) {
+			struct stat stbuf;
+			bool active = stat(full, &stbuf) == 0 && amp_cache_artifact_active(full, stbuf.st_mtime);
+			if (!amp_cache_complete(full, NULL) && !active) {
 				unlink(full);
 				char side[560];
 				amp_cache_sidecar(full, ".done", side, sizeof(side));
@@ -1965,6 +2047,12 @@ static bool amp_cache_sweep_dir(const char *dir) {
 	rewinddir(d);
 	while ((de = readdir(d)) != NULL) {
 		const char *name = de->d_name;
+		if (name[0] == '.') {
+			continue;
+		}
+		if (strncmp(name, "ampresume", 9) == 0) {
+			continue;
+		}
 		size_t nlen = strlen(name);
 		if (strncmp(name, AMP_CACHE_PREFIX, strlen(AMP_CACHE_PREFIX)) != 0) {
 			continue;
@@ -1988,7 +2076,8 @@ static bool amp_cache_sweep_dir(const char *dir) {
 		char amp_path[700];
 		snprintf(amp_path, sizeof(amp_path), "%s/%s", dir, amp_name);
 		struct stat st;
-		if (stat(amp_path, &st) != 0 || !amp_cache_complete(amp_path, NULL)) {
+		if ((stat(amp_path, &st) != 0 || !amp_cache_complete(amp_path, NULL)) &&
+			!amp_cache_artifact_active(amp_path, 0)) {
 			char side[700];
 			snprintf(side, sizeof(side), "%s/%s", dir, name);
 			unlink(side);
@@ -2108,7 +2197,7 @@ bool ampstream_cache_info(ampstream_cache_info_t *out) {
 	struct dirent *de;
 	while ((de = readdir(d)) != NULL) {
 		const char *name = de->d_name;
-		if (strncmp(name, AMP_CACHE_PREFIX, strlen(AMP_CACHE_PREFIX)) != 0) {
+		if (name[0] == '.' || strncmp(name, "ampresume", 9) == 0) {
 			continue;
 		}
 		char full[600];
@@ -2144,25 +2233,16 @@ void ampstream_cache_clear(void) {
 	struct dirent *de;
 	while ((de = readdir(d)) != NULL) {
 		const char *name = de->d_name;
-		if (strncmp(name, AMP_CACHE_PREFIX, strlen(AMP_CACHE_PREFIX)) != 0) {
+		if (name[0] == '.' || strncmp(name, "ampresume", 9) == 0) {
 			continue;
 		}
 		char full[600];
 		if (snprintf(full, sizeof(full), "%s/%s", dir, name) >= (int)sizeof(full)) {
 			continue;
 		}
-		if (amp_cache_protected_path(active, full) || growfile_is_growing(full)) {
-			continue;
-		}
-		char base[600];
-		snprintf(base, sizeof(base), "%.599s", full);
-		size_t len = strlen(base);
-		if (len > 5 && strcmp(base + len - 5, ".done") == 0) {
-			base[len - 5] = '\0';
-		} else if (len > 4 && strcmp(base + len - 4, ".idx") == 0) {
-			base[len - 4] = '\0';
-		}
-		if (amp_cache_protected_path(active, base) || growfile_is_growing(base)) {
+		struct stat st;
+		if (stat(full, &st) != 0 || !S_ISREG(st.st_mode) ||
+			amp_cache_protected_path(active, full) || amp_cache_artifact_active(full, st.st_mtime)) {
 			continue;
 		}
 		unlink(full);
@@ -2273,6 +2353,10 @@ static bool amp_source_open(streambridge_source_t *src, char *error, size_t erro
 		snprintf(error, error_size, "amp_bad_asc");
 		return false;
 	}
+	// The playlists and init segment have been parsed; their text buffer is
+	// dead weight while the track opens and plays.
+	free(st->text);
+	st->text = NULL;
 	// What actually settled, for the card log: a lossless pick that landed on
 	// AAC, or a 24-bit ALAC that reports itself as one, is visible here.
 	fprintf(stderr, "ampstream: %s %d Hz, %d ch, %d bit, %d segments, adam %s\n",
@@ -2457,11 +2541,6 @@ static bool amp_source_open(streambridge_source_t *src, char *error, size_t erro
 		pthread_mutex_unlock(&info_lock);
 		st->start_seek_epoch = 0;
 	}
-
-	// The playlists and init segment have been parsed; their text buffer is
-	// dead weight while the track plays.
-	free(st->text);
-	st->text = NULL;
 
 	// Keys are fetched on demand in flush_batch() by the native FairPlay
 	// module (SPC v2 -> FPS CKC -> key/IV); nothing to open here.
@@ -2885,6 +2964,11 @@ static void amp_source_close(streambridge_source_t *src) {
 	free(st->text);
 	free(st->concat);
 	free(st->emit);
+#if defined(__GLIBC__)
+	// Return freed segment/parser arenas to the system after large per-source
+	// allocations; this is best-effort and runs off the audio thread.
+	(void)malloc_trim(0);
+#endif
 	if (retry_jump) {
 		amp_restart_from_close(st, retry_target, retry_epoch);
 	}
@@ -2996,7 +3080,7 @@ static int index_of(const char *path) {
 static bool allocate_slots(void) {
 	for (int i = 0; i < 2; i++) {
 		if (!slots[i].bridge) {
-			slots[i].bridge = streambridge_create(STREAMBRIDGE_CAPACITY);
+			slots[i].bridge = streambridge_create(AMP_BRIDGE_CAPACITY);
 			if (!slots[i].bridge) {
 				return false;
 			}
@@ -3669,6 +3753,10 @@ void ampstream_reset(void) {
 	queue = NULL;
 	queue_count = 0;
 	pthread_mutex_unlock(&lock);
+	// The queue can hold hundreds of ~2 KB song records; give the arenas back.
+#if defined(__GLIBC__)
+	(void)malloc_trim(0);
+#endif
 }
 
 bool ampstream_network_wanted(void) {

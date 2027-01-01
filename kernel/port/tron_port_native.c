@@ -11,8 +11,11 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -21,8 +24,10 @@ struct tron_port_task {
 	pthread_cond_t cv;
 	int woken;
 	int prio;
+	int nice_applied; /* last nice this port set, 0 = the spawn default */
 	char name[20];
 	pthread_t thread;
+	pid_t tid; /* 0 until the thread itself has run */
 	int is_main;
 };
 
@@ -68,7 +73,9 @@ tron_port_task_t *tron_port_attach_main(void *self) {
 	pthread_cond_init(&g_main_port.cv, &attr);
 	pthread_condattr_destroy(&attr);
 	g_main_port.prio = 10;
+	g_main_port.nice_applied = 0;
 	g_main_port.is_main = 1;
+	g_main_port.tid = (pid_t)syscall(SYS_gettid);
 	strcpy(g_main_port.name, "main");
 	tls_owner = self;
 	tls_port = &g_main_port;
@@ -98,6 +105,7 @@ static void spawn_cleanup(void *p) {
 static void *port_thread_main(void *p) {
 	struct spawn_arg *sa = (struct spawn_arg *)p;
 	tron_port_task_t *pt = sa->pt;
+	pt->tid = (pid_t)syscall(SYS_gettid); /* read in the thread itself */
 	tls_owner = sa->owner;
 	tls_port = pt;
 	pthread_cleanup_push(spawn_cleanup, sa);
@@ -122,6 +130,7 @@ tron_port_task_t *tron_port_spawn(void *owner, void (*trampoline)(void *), void 
 	sa->arg = arg;
 	sa->owner = owner;
 	pt->prio = 10;
+	pt->nice_applied = 0;
 
 	pthread_attr_t pa;
 	pthread_attr_init(&pa);
@@ -151,9 +160,45 @@ void tron_port_task_name(tron_port_task_t *t, const char *name) {
 #endif
 }
 
+/* µITRON task priority (1 highest .. 63 lowest) as a Linux CFS nice value.
+ *
+ * The µITRON priority only orders the portable kernel's wait queues on its
+ * own; without this mapping a task whose priority changes never moves on the
+ * Linux scheduler the single core actually runs. The scale is anchored so the
+ * things the player relies on are not undermined:
+ *
+ *   prio <= 20   no CFS change. The default pthread priority (20) and the
+ *                main/UI task (10) keep whatever nice they were given -- the
+ *                port never raises a thread's priority on its own, and never
+ *                overwrites a weight the thread chose for itself (the playback
+ *                thread parks at nice -2 on streaming outputs).
+ *   prio 21..39  nice prio-20 (1..19): progressively deeper background.
+ *   prio >= 40   nice 19. This is where the compat layer's SCHED_IDLE requests
+ *                land: the deepest ordinary CFS level, not the idle class,
+ *                which would starve the task on a single busy core.
+ *
+ * Real-time policies are never set here; they are applied (and refused with a
+ * graceful fallback) by the caller that asks for them.
+ */
+static int port_prio_to_nice(int prio) {
+	if (prio <= 20) return 0;
+	if (prio >= 40) return 19;
+	return prio - 20;
+}
+
 int tron_port_set_prio(tron_port_task_t *t, int prio) {
 	if (!t) return -1;
 	t->prio = prio;
+	/* Apply the µITRON priority to the task's Linux thread as well. Skip
+	 * while the thread has not run yet (its tid is only known then) and when
+	 * the mapping agrees with the last level this port applied -- which also
+	 * keeps hands off threads whose nice was set outside this port. */
+	int nice = port_prio_to_nice(prio);
+	if (t->tid > 0 && nice != t->nice_applied) {
+		if (setpriority(PRIO_PROCESS, (id_t)t->tid, nice) == 0) {
+			t->nice_applied = nice;
+		}
+	}
 	return 0;
 }
 

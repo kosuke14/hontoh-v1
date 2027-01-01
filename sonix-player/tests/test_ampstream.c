@@ -732,6 +732,12 @@ int main(void) {
 	snprintf(g_sd_root, sizeof(g_sd_root), "%s", "/tmp/sonix-ampstream-sd-XXXXXX");
 	assert(mkdtemp(g_sd_root) != NULL);
 	assert(setenv("SONIX_TEST_SD_ROOT", g_sd_root, 1) == 0);
+	// The shipped default cache ceiling is 256 MB when device_config.ini does
+	// not name one; older saved configs that do set cache_max_mb keep it.
+	ampstream_cache_info_t definfo;
+	memset(&definfo, 0, sizeof(definfo));
+	assert(ampstream_cache_info(&definfo));
+	assert(definfo.available && definfo.cap_bytes == 256ULL * 1024ULL * 1024ULL);
 	// Cache-while-playing is opt-in and off by default; the streaming pipeline
 	// below checks non-cache paths first after verifying the switch works.
 	assert(!ampstream_cache_active());
@@ -1369,6 +1375,17 @@ int main(void) {
 		struct utimbuf tb = {.actime = 1700000000 + k * 100, .modtime = 1700000000 + k * 100};
 		assert(utime(p, &tb) == 0);
 	}
+	// Older artwork/lyrics artifacts in the cache directory are LRU candidates
+	// too, and are evicted before newer tracks once the cap needs room.
+	const char *prunable[] = {"cover-old-cover-600.jpg", "lyrics-old-song.lrc"};
+	for (size_t i = 0; i < sizeof(prunable) / sizeof(prunable[0]); i++) {
+		char pp[800];
+		snprintf(pp, sizeof(pp), "%s/%s", evdir, prunable[i]);
+		FILE *pf = fopen(pp, "wb");
+		assert(pf && fwrite("artworkdata", 1, 11, pf) == 11 && fclose(pf) == 0);
+		struct utimbuf tb = {.actime = 1699999000 + (time_t)i, .modtime = 1699999000 + (time_t)i};
+		assert(utime(pp, &tb) == 0);
+	}
 	ampapi_song_t evsong;
 	memset(&evsong, 0, sizeof(evsong));
 	snprintf(evsong.id, sizeof(evsong.id), "9900000003");
@@ -1392,19 +1409,73 @@ int main(void) {
 	snprintf(newpath, sizeof(newpath), "%s/%s", evdir, dummy[1]);
 	assert(access(oldpath, F_OK) != 0);
 	assert(access(newpath, F_OK) == 0);
+	for (size_t i = 0; i < sizeof(prunable) / sizeof(prunable[0]); i++) {
+		char pp[800];
+		snprintf(pp, sizeof(pp), "%s/%s", evdir, prunable[i]);
+		assert(access(pp, F_OK) != 0);
+	}
+	// Non-track artifacts in the same directory count toward usage and are
+	// removed by Clear too. Orphan sidecars and stale atomic-write scratch are
+	// included rather than silently escaping accounting.
+	const char *extra_names[] = {"cover-9900000003-600.jpg", "lyrics-9900000003.lrc",
+								 "lyrics-orphan.part", "ampcache-orphan-q0-a0.amp.done",
+								 "ampcache-orphan-q0-a0.amp.idx", "scratch.seg"};
+	for (size_t i = 0; i < sizeof(extra_names) / sizeof(extra_names[0]); i++) {
+		char artifact[800];
+		snprintf(artifact, sizeof(artifact), "%s/%s", evdir, extra_names[i]);
+		FILE *af = fopen(artifact, "wb");
+		assert(af && fwrite("data", 1, 4, af) == 4 && fclose(af) == 0);
+		if (strstr(extra_names[i], ".part") || strstr(extra_names[i], ".seg")) {
+			struct utimbuf old = {.actime = 1700000000, .modtime = 1700000000};
+			assert(utime(artifact, &old) == 0);
+		}
+	}
 	ampstream_cache_info_t cinfo;
+	unsigned long long used_before_resume = 0;
 	memset(&cinfo, 0, sizeof(cinfo));
 	assert(ampstream_cache_info(&cinfo));
-	assert(cinfo.available && cinfo.used_bytes > 0);
+	used_before_resume = cinfo.used_bytes;
+	// Playback resume state shares the folder but is not cache data: usage
+	// does not count it and Clear leaves it alone for the next boot.
+	const char *resume_names[] = {"ampresume.bin", "ampresume.q"};
+	for (size_t i = 0; i < sizeof(resume_names) / sizeof(resume_names[0]); i++) {
+		char rp[800];
+		snprintf(rp, sizeof(rp), "%s/%s", evdir, resume_names[i]);
+		FILE *rf = fopen(rp, "wb");
+		assert(rf && fwrite("resume", 1, 6, rf) == 6 && fclose(rf) == 0);
+	}
+	// A just-written atomic .part file is an in-flight save, not garbage.
+	char fresh_part[800];
+	snprintf(fresh_part, sizeof(fresh_part), "%s/lyrics-inflight.lrc.part", evdir);
+	FILE *fp = fopen(fresh_part, "wb");
+	assert(fp && fwrite("writing", 1, 7, fp) == 7 && fclose(fp) == 0);
+	memset(&cinfo, 0, sizeof(cinfo));
+	assert(ampstream_cache_info(&cinfo));
+	assert(cinfo.available && used_before_resume > 0);
+	assert(cinfo.used_bytes == used_before_resume + 7); // fresh .part only
 	assert(cinfo.cap_bytes == 2ULL * 1024ULL * 1024ULL);
 	assert(cinfo.total_bytes >= cinfo.free_bytes && cinfo.free_bytes > 0);
 	ampstream_cache_clear();
+	// Resume state and the fresh .part survive; every cache artifact goes.
+	for (size_t i = 0; i < sizeof(resume_names) / sizeof(resume_names[0]); i++) {
+		char rp[800];
+		snprintf(rp, sizeof(rp), "%s/%s", evdir, resume_names[i]);
+		assert(access(rp, F_OK) == 0);
+	}
+	assert(access(fresh_part, F_OK) == 0);
+	assert(ampstream_cache_info(&cinfo) && cinfo.available && cinfo.used_bytes == 7);
+	assert(unlink(fresh_part) == 0);
 	assert(ampstream_cache_info(&cinfo) && cinfo.available && cinfo.used_bytes == 0);
+	for (size_t i = 0; i < sizeof(extra_names) / sizeof(extra_names[0]); i++) {
+		char artifact[800];
+		snprintf(artifact, sizeof(artifact), "%s/%s", evdir, extra_names[i]);
+		assert(access(artifact, F_OK) != 0);
+	}
 	ampstream_reset();
 	snprintf(g_sd_root, sizeof(g_sd_root), "%s", saved_root);
 	assert(setenv("SONIX_TEST_SD_ROOT", g_sd_root, 1) == 0);
 	config_set_int("applemusic", "cache_play", 0);
-	fprintf(stderr, "cache eviction removes the oldest entry under the cap\n");
+	fprintf(stderr, "cache eviction/accounting/clear cover all Apple Music artifacts\n");
 
 	// ---- two producers for the same song: the second cannot share/truncate
 	// the cache entry while the cancelled first writer is still alive ----

@@ -285,7 +285,11 @@ static void apply_local(int percent) {
 
 static void *btvolume_worker(void *unused) {
 	(void)unused;
-	thread_be_background("btvolume");
+	// Nice 10, not SCHED_IDLE: the volume bridge watches D-Bus signals and
+	// answers them while the interface, the streams and the encoder are all
+	// runnable; an idle-class thread would sit out a busy second entirely
+	// (see bluetooth.c's worker).
+	thread_be_low_priority("btvolume");
 
 	dbus_conn_t *conn = NULL;
 	btv_state_t state = BTV_IDLE;

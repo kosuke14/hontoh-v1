@@ -31,6 +31,11 @@ void    *tron_port_self(void);
 /* Execution contexts for tasks.  `trampoline` receives `arg` verbatim. */
 tron_port_task_t *tron_port_spawn(void *owner, void (*trampoline)(void *), void *arg, size_t stack_size);
 void     tron_port_task_name(tron_port_task_t *t, const char *name);
+/* Notifies the port that a task's µITRON priority changed (1 highest .. 63
+ * lowest).  The native port maps it onto the task's Linux thread as a CFS
+ * nice: <= 20 leaves the thread's weight alone (UI/RT-class threads set their
+ * own), 21..39 become nice 1..19, >= 40 becomes nice 19 -- deep ordinary CFS
+ * background, never the idle class.  Real-time policies are never set here. */
 int      tron_port_set_prio(tron_port_task_t *t, int prio);
 
 /* Blocks the calling task until woken or until absolute monotonic deadline

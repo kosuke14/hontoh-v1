@@ -299,6 +299,7 @@ static int list_sel_count;
 static bool list_selecting;
 static bool list_bulk_all;
 static bool list_loading;      // a fresh list page is being fetched (inline ring)
+static bool list_trimmed;      // rows were released while away; rebuild on return
 static bool list_loading_more; // the next page is being fetched (ring in the more row)
 static char list_error[192];
 static char list_title_saved[128];
@@ -1302,6 +1303,7 @@ static void select_tab(amp_tab_t tab);
 static void clear_tab_caches(void);
 static void maybe_refresh_tab(amp_tab_t tab);
 static void main_rebuild(void);
+static void main_build_cancel(void);
 
 // ---------------------------------------------------------------------------
 
@@ -1766,10 +1768,35 @@ static void art_drop_cb(lv_timer_t *timer) {
 	if (active == amp_screen || active == list_screen) {
 		return;
 	}
-	art_drop_pictures();
+	// Past the grace period on another page: give back the Apple Music pages'
+	// covers, cached shelves/lists, and their LVGL rows. Both screens rebuild
+	// or refetch when entered again (amp_screen_loaded_cb / list_loaded_cb),
+	// so long streaming sessions do not keep the browsing UI in RAM.
+	main_build_cancel();
+	art_forget_rows();
+	if (main_content) {
+		lv_obj_clean(main_content);
+	}
+	clear_tab_caches();
+	if (list_container) {
+		for (int i = 0; i < AMP_PAGE_MAX; i++) {
+			list_rows_obj[i] = NULL;
+			list_rows_check[i] = NULL;
+			list_rows_menu[i] = NULL;
+			list_rows_ring[i] = NULL;
+			list_rows_dl[i] = NULL;
+		}
+		lv_obj_clean(list_container);
+		list_more_row = NULL;
+		list_trimmed = shown != NULL;
+	}
+	free(parent_shown);
+	parent_shown = NULL;
+	parent_count = 0;
+	parent_valid = false;
 	// And back to the kernel, not merely back to the arena: the thumbnails
-	// come out of the heap, and freeing them alone leaves the arena holding
-	// the space.
+	// and song records come out of the heap, and freeing them alone leaves
+	// the arena holding the space.
 	malloc_trim(0);
 }
 
@@ -1781,13 +1808,18 @@ static void list_loaded_cb(lv_event_t *e) {
 	if (!list_container) {
 		return; // the screen exists before the page inside it does
 	}
+	if (list_trimmed) {
+		// The rows were released while away; rebuild them from the retained
+		// song list before asking for covers again.
+		rebuild_list();
+	}
 	// Whatever was given back while the page was away is asked for again.
 	art_wake();
 	lv_obj_update_layout(list_container);
 	art_request_visible();
 }
 
-static void list_unloaded_cb(lv_event_t *e) {
+static void page_unloaded_cb(lv_event_t *e) {
 	(void)e;
 	if (art_drop_timer) {
 		lv_timer_reset(art_drop_timer);
@@ -4035,6 +4067,7 @@ static void list_retry_cb(lv_event_t *e) {
 }
 
 static void rebuild_list(void) {
+	list_trimmed = false;
 	if (list_selecting) {
 		selection_stop();
 	}
@@ -5460,6 +5493,9 @@ static void main_rebuild(void) {
 
 static void amp_screen_loaded_cb(lv_event_t *e) {
 	(void)e;
+	if (art_drop_timer) {
+		lv_timer_pause(art_drop_timer); // back before the wait ran out
+	}
 	session_signed_in = ampnative_signed_in();
 	snprintf(session_apple_id, sizeof(session_apple_id), "%s",
 			 config_get("applemusic", "last_apple_id", ""));
@@ -5646,6 +5682,7 @@ static void build_main_ui(gui_config_t *cfg) {
 	}
 	theme_register_refresh(amp_theme_refresh_cb);
 	lv_obj_add_event_cb(amp_screen, amp_screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(amp_screen, page_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	paint_tabs();
 }
 
@@ -5764,7 +5801,7 @@ void amppage_init(gui_config_t *cfg) {
 	// re-decoding a dozen pictures.
 	lv_obj_add_event_cb(list_container, list_scrolled_cb, LV_EVENT_SCROLL, NULL);
 	lv_obj_add_event_cb(list_screen, list_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	lv_obj_add_event_cb(list_screen, list_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	lv_obj_add_event_cb(list_screen, page_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 
 	credits_screen = screen();
 	credits_container = settingsrow_page(credits_screen, cfg, "amp_credits");

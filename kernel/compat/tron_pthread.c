@@ -651,8 +651,10 @@ void *tron_pthread_getspecific(pthread_key_t key) {
 int tron_pthread_setschedparam(pthread_t thread, int policy, const struct sched_param *param) {
 	if (!thread) return EINVAL;
 	/* Translate the BSP scheduling request into a Hontoh task priority.
-	 * SCHED_IDLE maps to the lowest application priority; SCHED_RR/FIFO map
-	 * higher according to sched_priority (1..31). */
+	 * SCHED_IDLE maps to the deepest application priority; SCHED_RR/FIFO map
+	 * higher according to sched_priority (1..31). The µITRON priority alone
+	 * only orders wait queues -- the port layer (tron_port_set_prio) turns it
+	 * into a CFS nice for the OS thread as well. */
 	PRI pri = 20;
 	if (policy == SCHED_IDLE) {
 		pri = 40;
@@ -667,23 +669,35 @@ int tron_pthread_setschedparam(pthread_t thread, int policy, const struct sched_
 	if (thread->tskid > 0) tk_chg_pri(thread->tskid, pri);
 
 	/* The native V1 port runs each µITRON task on a Linux BSP thread, so the
-	 * priority has to reach that thread as well. Without this, SCHED_IDLE
-	 * background work and SCHED_RR playback both stayed CFS nice 0 and fought
-	 * the interface on the single core (streaming made the UI sluggish).
+	 * priority has to reach that thread as well. Without this, background
+	 * work and SCHED_RR playback both stayed CFS nice 0 and fought the
+	 * interface on the single core (streaming made the UI sluggish).
 	 * Apply the requested policy to this OS thread; callers in the player
 	 * always schedule pthread_self(), and a failure is reported just as
-	 * glibc pthread_setschedparam would so the existing nice fallbacks run. */
+	 * glibc pthread_setschedparam would so the existing nice fallbacks run.
+	 *
+	 * SCHED_IDLE is deliberately not passed on to Linux. That class only runs
+	 * when nothing else wants the core, and on this single-core device
+	 * something else always does: an idle-class worker gets under half a
+	 * percent while the interface redraws, and every thread or daemon forked
+	 * from it inherits the class too (which is how 1.0.10 starved the whole
+	 * Bluetooth stack). A request for it lands on SCHED_OTHER at nice 19
+	 * instead -- below everything else, still scheduled. */
 	if (thread == self_handle()) {
 		struct sched_param kp;
 		memset(&kp, 0, sizeof(kp));
+		int os_policy = policy;
 		if (policy == SCHED_RR || policy == SCHED_FIFO) {
 			kp.sched_priority = param ? param->sched_priority : 1;
 			if (kp.sched_priority < 1) kp.sched_priority = 1;
 			if (kp.sched_priority > 99) kp.sched_priority = 99;
+		} else if (policy == SCHED_IDLE) {
+			os_policy = SCHED_OTHER; /* kp.sched_priority stays 0 */
+			setpriority(PRIO_PROCESS, 0, 19);
 		}
-		if (sched_setscheduler(0, policy, &kp) != 0) {
+		if (sched_setscheduler(0, os_policy, &kp) != 0) {
 			int err = errno;
-			if (policy == SCHED_IDLE) setpriority(PRIO_PROCESS, 0, 19);
+			if (policy == SCHED_IDLE) return 0; /* nice 19 was the request */
 			return err ? err : EPERM;
 		}
 	}

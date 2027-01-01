@@ -22,7 +22,7 @@ the V1's 240×320 touchscreen.
 
 <p align="center">
   <a href="https://github.com/kosuke14/hontoh-v1/releases"><strong>Releases</strong></a> ·
-  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.0.10-hontoh"><strong>Download v1.upt</strong></a> ·
+  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.0.11-hontoh"><strong>Download v1.upt</strong></a> ·
   <a href="docs/HONTOH_KERNEL.md"><strong>Kernel</strong></a> ·
   <a href="docs/UI_DESIGN.md"><strong>UI design</strong></a> ·
   <a href="https://github.com/kosuke14/hontoh-v1/issues"><strong>Issues</strong></a>
@@ -32,7 +32,7 @@ the V1's 240×320 touchscreen.
 
 - **Apple Music, natively.** Sign in with a normal Apple ID (2FA included), browse
   the catalog and your library, play full tracks with native C FairPlay on the
-  device, stream Lossless ALAC up to 24-bit/96 kHz, and toggle Dolby Atmos
+  device, stream Lossless ALAC up to 24-bit/192 kHz, and toggle Dolby Atmos
   (E-AC-3/JOC → Spatial Audio). Synced lyrics, LRCLIB fallback and **Keep on
   card** downloads are built in.
 - **A real-time kernel.** The Hontoh kernel in [`kernel/`](kernel/) implements
@@ -45,10 +45,14 @@ the V1's 240×320 touchscreen.
   and emphasized page motion, adapted for 40–44 px touch targets on the small
   panel. The temporary Hontoh logo is the Lucide "scan-box" mark in flat bright magenta (#FF2BD6), used on the home header, boot screens, About screen and README banner. The default English UI face is Nova Square, with Noto Sans kept behind it for Cyrillic, Greek, CJK and symbols.
 - **Performance controls.** Developer options includes an off-by-default CPU
-  overclock that runs the Ingenic X1600E at 1.2 GHz instead of its 800 MHz
-  stock speed (applied after a restart), lifting the CPU-side ceiling on LVGL
-  frame rendering for a smoother 60 fps interface while DDR and AHB stay at
-  their stock clocks.
+  overclock for the primary XBurst1 core of the Ingenic X1600E's asymmetric
+  dual-core SoC (XBurst1 + XBurst0 real-time/security core). The X1600E is
+  rated at 1.0 GHz and the stock firmware's top operating point is 1.2 GHz,
+  but the V1 ships running the XBurst1 core at 800 MHz; the overclock goes
+  beyond the rating to 1.5 GHz (L2 cache 500 MHz, DDR and AHB at their stock
+  clocks). The secondary XBurst0 core stays at its stock 240 MHz. Applied
+  after a restart, with a boot guard that reverts to the stock clock if the
+  overclocked start does not come up.
 - **Your settings survive the move.** Hontoh imports settings from current
   SonixOS and from the stock TempoTec firmware automatically on first boot.
 - **Everything from the SonixOS fork.** Local playback, Tidal, Qobuz, SoundCloud,
@@ -67,7 +71,7 @@ the V1's 240×320 touchscreen.
 | Component | Specification |
 |---|---|
 | **Model** | TempoTec Variations V1 |
-| **SoC** | Ingenic X1600E (XBurst MIPS32r2, o32; 800 MHz stock, 1.2 GHz overclock option) |
+| **SoC** | Ingenic X1600E (asymmetric dual-core: XBurst1 main core MIPS32r2, o32, 1.0 GHz rated / 800 MHz stock firmware / off-by-default 1.5 GHz overclock; XBurst0 real-time core at 240 MHz, stock) |
 | **Display** | 2.0″ QVGA TFT, 240×320 portrait, capacitive touch |
 | **DAC** | Dual Cirrus Logic CS43131 (3.5 mm + 4.4 mm) |
 | **Storage** | microSD (exFAT / FAT32) |

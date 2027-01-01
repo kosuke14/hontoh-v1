@@ -101,6 +101,7 @@ void gui_notify_volume(int percent) {
 }
 
 void thread_be_background(const char *name) { (void)name; }
+void thread_be_low_priority(const char *name) { (void)name; }
 
 void deadline_in_ms(struct timespec *out, unsigned int ms) {
 	struct timespec now;

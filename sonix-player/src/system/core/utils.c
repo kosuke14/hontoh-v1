@@ -229,19 +229,14 @@ void format_row_duration(int seconds, char *out, size_t size) {
 	snprintf(out, size, "%d:%02d", seconds / 60, seconds % 60);
 }
 
-// See utils.h. SCHED_IDLE is per-thread on Linux and needs no privileges to
-// *lower* a thread this far. The fallback nice(19)-equivalent via setpriority
-// covers kernels where pthread_setschedparam is refused.
+// The scheduling helpers below speak to the kernel directly. No helper here
+// puts a thread in SCHED_IDLE any more -- see thread_be_cfs_nice() for why.
 #include <pthread.h>
 #include <sched.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-
-#ifndef SCHED_IDLE
-#define SCHED_IDLE 5
-#endif
 
 // Gives back the stack when the thread that owns it ends. The scan thread is
 // created again for every rescan, so without this each one would leave its
@@ -340,22 +335,46 @@ void thread_signal_stack(void) {
 	}
 }
 
-// A thread that must keep up with the interface without fighting it.
+// The two CFS levels every worker below lives at, applied explicitly.
 //
-// Not SCHED_IDLE. That policy means "only when nothing else wants the core",
-// and on this single-core device that is nearly a promise of never: against one
-// busy thread an idle-class worker gets under half a percent of the core, so
-// while the interface is redrawing -- which is the whole of a scroll --
-// twenty milliseconds of work takes seconds.
+// pthreads inherit the scheduling class of the thread that created them, so a
+// worker started from a thread that is in SCHED_IDLE -- a class this player
+// once handed out and threads can still be born carrying -- would keep it
+// through a nice change alone: the class is decided before the nice is even
+// read, and nice means nothing inside the idle class anyway. Moving back to
+// SCHED_OTHER first is what actually gets the thread onto the ordinary run
+// queue; the nice value then says how much of it it gets.
 //
-// Nice ten instead: about a tenth of a saturated core, the whole of an idle one,
-// and prompt when it wakes from a read. It stays below the interface, which is
-// the part of SCHED_IDLE worth keeping.
+// The two levels:
+//   * nice 10 -- "below the interface, not starved by it": about a tenth of a
+//     saturated core, the whole of an idle one. For work something is waiting
+//     on (Wi-Fi status, the Bluetooth worker, cover loads).
+//   * nice 15 -- "background": a few percent of a busy core. For work nobody
+//     is watching (cache downloads, scans, artwork fetches).
+//
+// Never SCHED_IDLE at either level. That class runs only when nothing else
+// wants the core, and on this single-core device something else always does:
+// against one busy thread an idle-class worker gets under half a percent, so
+// twenty milliseconds of work takes seconds while the interface redraws. Worse,
+// threads and daemons forked from an idle-class thread inherit the class -- the
+// 1.0.10 Bluetooth breakage was exactly that, a stack brought up by an
+// idle-class worker by daemons that never got scheduled.
+static void thread_be_cfs_nice(int nice_value) {
+	struct sched_param param;
+	memset(&param, 0, sizeof(param));
+	pthread_setschedparam(pthread_self(), SCHED_OTHER, &param);
+
+	// syscall(gettid) because glibc only grew a wrapper for it recently.
+	pid_t tid = (pid_t)syscall(SYS_gettid);
+	setpriority(PRIO_PROCESS, (id_t)tid, nice_value);
+}
+
+// A thread that must keep up with the interface without fighting it. Nice ten:
+// see thread_be_cfs_nice() above for the levels and for why not SCHED_IDLE.
 void thread_be_low_priority(const char *name) {
 	thread_signal_stack();
 
-	pid_t tid = (pid_t)syscall(SYS_gettid);
-	setpriority(PRIO_PROCESS, (id_t)tid, 10);
+	thread_be_cfs_nice(10);
 
 	if (name) {
 		prctl(PR_SET_NAME, name, 0, 0, 0);
@@ -369,40 +388,19 @@ void thread_be_low_priority(const char *name) {
 // one is for a thread that moves between the levels while it runs, where a line
 // per move would be a line per job.
 void thread_set_background_level(bool above_idle) {
-	pid_t tid = (pid_t)syscall(SYS_gettid);
-	if (above_idle) {
-		struct sched_param param;
-		memset(&param, 0, sizeof(param));
-		pthread_setschedparam(pthread_self(), SCHED_OTHER, &param);
-		setpriority(PRIO_PROCESS, (id_t)tid, 10);
-		return;
-	}
-	struct sched_param param;
-	memset(&param, 0, sizeof(param));
-	if (pthread_setschedparam(pthread_self(), SCHED_IDLE, &param) != 0) {
-		setpriority(PRIO_PROCESS, (id_t)tid, 19);
-	}
+	thread_be_cfs_nice(above_idle ? 10 : 15);
 }
 
 void thread_be_background(const char *name) {
 	thread_signal_stack();
 
-	struct sched_param param;
-	memset(&param, 0, sizeof(param));
-
-	if (pthread_setschedparam(pthread_self(), SCHED_IDLE, &param) != 0) {
-		// Old kernel or unusual policy restrictions: at least drop the nice
-		// level as far as it goes. syscall(gettid) because glibc only grew a
-		// wrapper for it recently.
-		pid_t tid = (pid_t)syscall(SYS_gettid);
-		setpriority(PRIO_PROCESS, (id_t)tid, 19);
-	}
+	thread_be_cfs_nice(15);
 
 	if (name) {
 		// Shows up in /proc/self/task/*/comm, which is what the watchdog's
 		// stall dump prints -- so a stuck thread has a name, not just a tid.
 		prctl(PR_SET_NAME, name, 0, 0, 0);
-		fprintf(stderr, "thread: %s runs in the background (SCHED_IDLE)\n", name);
+		fprintf(stderr, "thread: %s runs in the background (nice 15)\n", name);
 	}
 }
 

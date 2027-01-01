@@ -59,23 +59,34 @@ void format_row_duration(int seconds, char *out, size_t size);
 
 // Marks the calling thread as background work. The X1600E has one core, so any
 // worker at the default priority competes with the interface thread and a JPEG
-// decode or a directory scan reads as the browser freezing. SCHED_IDLE lets
-// these threads run only when the interface has nothing to do: the work takes
-// longer, the screen never stalls. Call it first thing in the thread function.
+// decode or a directory scan reads as the browser freezing. CFS nice 15 keeps
+// such work to a few percent of a busy core -- the screen never stalls, and
+// unlike SCHED_IDLE the thread still runs while the interface is redrawing,
+// which is the difference between a scan that finishes and one that crawls for
+// seconds at a stretch whenever something else is runnable. Call it first
+// thing in the thread function.
+//
+// Never SCHED_IDLE, deliberately: that class only runs when nothing else
+// wants the core, so against one busy thread -- and there is always one on a
+// single-core device -- a worker gets a fraction of a percent and the work
+// stops making progress. Threads and daemons also inherit the class of whoever
+// forked them, so an idle-class worker silently puts everything it starts in
+// the idle class too.
 void thread_be_background(const char *name);
 
 // The two levels above, for a thread that has to move between them while it
 // runs. Silent, because it is called per job and the level is a consequence of
 // something else rather than an event of its own.
 //
-// `above_idle` true is nice 10, false is SCHED_IDLE: roughly a tenth of a busy
-// core against almost none of it.
+// `above_idle` true is nice 10 (roughly a tenth of a busy core), false is
+// nice 15 (a few percent of it).
 void thread_set_background_level(bool above_idle);
 
 // The same idea for a thread the interface is actually waiting on: below the
-// interface, but not starved by it. An idle-class thread gets under half a
-// percent of a core somebody else is keeping busy, which is too little for work
-// something is waiting on.
+// interface, but not starved by it. Nice 10: about a tenth of a saturated
+// core, the whole of an idle one, and prompt when it wakes from a read. It
+// also leaves the idle class first if the thread was born into one, which a
+// nice change on its own cannot do.
 void thread_be_low_priority(const char *name);
 
 // And the other end of the scale, for a thread that carries audio: SCHED_RR at

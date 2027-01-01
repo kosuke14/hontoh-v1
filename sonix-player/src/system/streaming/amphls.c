@@ -228,7 +228,7 @@ bool amphls_pick_variant(const char *master_text, const char *master_url, amphls
 									(uint64_t)peak_bw * AMPHLS_FRAGMENT_SECS / 8 <=
 										max_fragment_bytes;
 						// The ALAC tier window: Lossless keeps the rate at or
-						// under 48 kHz, Hi-Res asks for more than it.
+						// under 48 kHz, Hi-Res covers 48,001-192,000 Hz.
 						bool in_tier = codec != AMPHLS_CODEC_ALAC ||
 									   ((alac_rate_cap <= 0 || rate <= alac_rate_cap) &&
 										(alac_rate_floor <= 0 || rate >= alac_rate_floor));
@@ -487,8 +487,8 @@ amphls_codec_t amphls_preferred_codec(void) {
 void amphls_alac_tier(int *cap, int *floor) {
 	int q = selected_quality();
 	if (q == 3) {
-		*floor = 48001; // Hi-Res: more than 48 kHz
-		*cap = 0;
+		*floor = 48001; // Hi-Res: above 48 kHz
+		*cap = 192000; // Official Apple Music Hi-Res Lossless tops out at 192 kHz
 		return;
 	}
 	*cap = 48000; // Lossless: at or under 48 kHz

@@ -141,11 +141,12 @@ Four renditions under the quality pills:
 | **AAC 256 kbps** | the catalog's default AAC rendition |
 | **HE-AAC 64 kbps** | the data-saver rendition |
 | **Lossless (ALAC)** | the catalog's ALAC rendition, up to 24-bit/48 kHz |
-| **Hi-Res Lossless** | ALAC above that, up to 24-bit/96 kHz on this device |
+| **Hi-Res Lossless** | ALAC above that, up to 24-bit/192 kHz on this device |
 
-Lossless picks ALAC and falls back AAC-ward when a track has none. A 24-bit/192
-kHz rendition steps down to 24-bit/96 kHz because the larger slices do not fit
-the device's RAM budget.
+Lossless picks ALAC and falls back AAC-ward when a track has none. Hi-Res
+Lossless selects ALAC above 48 kHz through 192 kHz, with 24-bit/192 kHz
+fragments streamed through the card-backed scratch file so they fit the
+device's RAM budget.
 
 **Dolby Atmos** is a separate toggle in Apple Music settings, not a quality
 pill. When on and the track has an Atmos rendition (E-AC-3 with JOC), playback

@@ -76,11 +76,12 @@ static void fbox_end(fbuf_t *b, size_t at) {
 // ---------------------------------------------------------------------------
 
 // The fragment is deliberately larger than the four megabytes the producer
-// once hard-coded: Apple's 24/96 slices weigh 5.8 MB, and the scratch has to
+// once hard-coded: Apple's 24/192 slices weigh up to 12.5 MB, and the scratch has to
 // grow to what the playlist announced rather than refuse them. 20000 access
 // units of 64 frames at 16-bit stereo land just over five megabytes.
 #define AU_COUNT 20000
 #define AU_FRAMES 64
+#define AU_RATE 192000
 
 // ALAC bit writer: MSB first, as alac.c's readbits() reads.
 typedef struct {
@@ -162,7 +163,7 @@ static void build_init(fbuf_t *b) {
 	fu32(b, 0); // version/flags
 	fu32(b, 0); // creation
 	fu32(b, 0); // modification
-	fu32(b, 44100); // timescale
+	fu32(b, AU_RATE); // timescale
 	fu32(b, 0); // duration
 	fu16(b, 0x55c4); // language
 	fu16(b, 0); // pre_defined
@@ -183,7 +184,7 @@ static void build_init(fbuf_t *b) {
 	fu16(b, 16); // sample size
 	fu16(b, 0); // pre_defined
 	fu16(b, 0); // reserved
-	fu32(b, 44100u << 16); // sample rate 16.16
+	fu32(b, (uint32_t)AU_RATE << 16); // sample rate 16.16
 
 	size_t alac = fbox(b, "alac");
 	fu32(b, 0); // version/flags
@@ -198,7 +199,7 @@ static void build_init(fbuf_t *b) {
 	fu16(b, 255);		// maxRun
 	fu32(b, 0);			// maxFrameBytes
 	fu32(b, 0);			// avgBitRate
-	fu32(b, 44100);		// sampleRate
+	fu32(b, AU_RATE);		// sampleRate
 	fbox_end(b, alac);
 	fbox_end(b, entry);
 	fbox_end(b, stsd);
@@ -354,7 +355,7 @@ static void build_playlists(void) {
 	snprintf(g_master, sizeof(g_master),
 			 "#EXTM3U\n"
 			 "#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1000000,"
-			 "AUDIO=\"audio-alac-stereo-48000-24\"\n"
+			 "AUDIO=\"audio-alac-stereo-192000-24\"\n"
 			 "variant.m3u8\n");
 	snprintf(g_variant, sizeof(g_variant),
 			 "#EXTM3U\n"
@@ -521,6 +522,9 @@ static void pick_filter_checks(void) {
 		"#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=258769,BANDWIDTH=270006,CODECS=\"mp4a.40.2\","
 		"AUDIO=\"audio-stereo-256\"\n"
 		"aac256.m3u8\n"
+		"#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=12000000,BANDWIDTH=12500000,CODECS=\"alac\","
+		"AUDIO=\"audio-alac-stereo-384000-24\"\n"
+		"alac384.m3u8\n"
 		"#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=5887290,BANDWIDTH=6194276,CODECS=\"alac\","
 		"AUDIO=\"audio-alac-stereo-192000-24\"\n"
 		"alac192.m3u8\n"
@@ -531,14 +535,18 @@ static void pick_filter_checks(void) {
 		"AUDIO=\"audio-alac-stereo-48000-24\"\n"
 		"alac48.m3u8\n";
 	char url[640];
-	// No ceiling: the 24/192 rendition, the highest bandwidth, wins.
+	// No tier window: the highest ALAC group wins, even an unsupported 384 kHz
+	// catalog entry. Production's Hi-Res window explicitly caps that at 192.
 	assert(amphls_pick_variant(master, "http://x/P_default.m3u8", AMPHLS_CODEC_ALAC, url,
 							   sizeof(url), 0, 0, 0) &&
+		   strstr(url, "alac384.m3u8"));
+	assert(amphls_pick_variant(master, "http://x/P_default.m3u8", AMPHLS_CODEC_ALAC, url,
+							   sizeof(url), 0, 192000, 48001) &&
 		   strstr(url, "alac192.m3u8"));
 	// The firmware's scratch carries a 24/192 slice: 6.6 Mbps peak is 12.4 MB
 	// over fifteen seconds, inside the 14 MB budget.
 	assert(amphls_pick_variant(master, "http://x/P_default.m3u8", AMPHLS_CODEC_ALAC, url,
-							   sizeof(url), 14 * 1024 * 1024, 0, 0) &&
+							   sizeof(url), 14 * 1024 * 1024, 192000, 48001) &&
 		   strstr(url, "alac192.m3u8"));
 	// The old eight-megabyte scratch could not hold it: the 24/96 under it
 	// played, and a pick against that ceiling still asks for it.
@@ -558,19 +566,22 @@ static void pick_filter_checks(void) {
 								 1024 * 1024, 0, 0) &&
 		   strstr(url, "aac256.m3u8"));
 	// The ALAC rate tiers: Lossless keeps the rate at or under 48 kHz, Hi-Res
-	// asks for more. The groups' names carry the rates the real catalog uses.
+	// is exactly 48,001–192,000 Hz. The group's 384 kHz rendition is rejected.
 	assert(amphls_pick_variant(master, "http://x/P_default.m3u8", AMPHLS_CODEC_ALAC, url,
 							   sizeof(url), 8 * 1024 * 1024, 48000, 0) &&
 		   strstr(url, "alac48.m3u8"));
 	assert(amphls_pick_variant(master, "http://x/P_default.m3u8", AMPHLS_CODEC_ALAC, url,
-							   sizeof(url), 8 * 1024 * 1024, 0, 48001) &&
+							   sizeof(url), 8 * 1024 * 1024, 192000, 48001) &&
 		   strstr(url, "alac96.m3u8"));
 	// On the scratch the firmware ships the Hi-Res tier reaches 192 kHz.
 	assert(amphls_pick_variant(master, "http://x/P_default.m3u8", AMPHLS_CODEC_ALAC, url,
-							   sizeof(url), 14 * 1024 * 1024, 0, 48001) &&
+							   sizeof(url), 14 * 1024 * 1024, 192000, 48001) &&
+		   strstr(url, "alac192.m3u8"));
+	assert(amphls_pick_variant(master, "http://x/P_default.m3u8", AMPHLS_CODEC_ALAC, url,
+							   sizeof(url), 14 * 1024 * 1024, 192000, 192000) &&
 		   strstr(url, "alac192.m3u8"));
 	assert(!amphls_pick_variant(master, "http://x/P_default.m3u8", AMPHLS_CODEC_ALAC, url,
-								sizeof(url), 8 * 1024 * 1024, 0, 96001)); // 192 busts the budget
+								sizeof(url), 8 * 1024 * 1024, 192000, 96001)); // 192 busts the budget
 	puts("PASS alac rate tiers pick the rendition the quality asks for");
 	puts("PASS variant pick keeps the hi-res rendition and drops what cannot fit");
 }
@@ -614,6 +625,7 @@ static void pick_atmos_checks(void) {
 	config_set_int("applemusic", "atmos", 0);
 	config_set_int("applemusic", "quality", 2);
 	amphls_alac_tier(&cap, &floor);
+	assert(cap == 48000 && floor == 0);
 	assert(amphls_preferred_codec() == AMPHLS_CODEC_ALAC);
 	assert(amphls_pick_preferred(master, "http://x/P_default.m3u8", url, sizeof(url), 0,
 								 cap, floor) &&
@@ -634,13 +646,44 @@ static void pick_atmos_checks(void) {
 	// Atmos on + Hi-Res: preferred Atmos, else the selected Hi-Res tier.
 	config_set_int("applemusic", "quality", 3);
 	amphls_alac_tier(&cap, &floor);
-	assert(cap == 0 && floor == 48001);
+	assert(cap == 192000 && floor == 48001);
 	assert(amphls_pick_preferred(master, "http://x/P_default.m3u8", url, sizeof(url), 0,
 								 cap, floor) &&
 		   strstr(url, "atmos.m3u8"));
 	assert(amphls_pick_preferred(no_atmos, "http://x/P_default.m3u8", url, sizeof(url), 0,
 								 cap, floor) &&
 		   strstr(url, "alac96.m3u8"));
+
+	// Hi-Res reaches 192 kHz and clamps a catalog 384 kHz rendition to it: the
+	// tier cap is not an open-ended "more than 48 kHz".
+	const char *hi_master =
+		"#EXTM3U\n"
+		"#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=12000000,BANDWIDTH=12500000,"
+		"CODECS=\"alac\",AUDIO=\"audio-alac-stereo-384000-24\"\n"
+		"hi384.m3u8\n"
+		"#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=5887290,BANDWIDTH=6194276,"
+		"CODECS=\"alac\",AUDIO=\"audio-alac-stereo-192000-24\"\n"
+		"hi192.m3u8\n"
+		"#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=2843645,BANDWIDTH=3097138,"
+		"CODECS=\"alac\",AUDIO=\"audio-alac-stereo-96000-24\"\n"
+		"hi96.m3u8\n"
+		"#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1710975,BANDWIDTH=1868094,"
+		"CODECS=\"alac\",AUDIO=\"audio-alac-stereo-48000-24\"\n"
+		"hi48.m3u8\n";
+	config_set_int("applemusic", "atmos", 0);
+	amphls_alac_tier(&cap, &floor);
+	assert(cap == 192000 && floor == 48001);
+	assert(amphls_pick_preferred(hi_master, "http://x/P_default.m3u8", url, sizeof(url), 0,
+								 cap, floor) &&
+		   strstr(url, "hi192.m3u8"));
+	config_set_int("applemusic", "quality", 2);
+	amphls_alac_tier(&cap, &floor);
+	assert(cap == 48000 && floor == 0);
+	assert(amphls_pick_preferred(hi_master, "http://x/P_default.m3u8", url, sizeof(url), 0,
+								 cap, floor) &&
+		   strstr(url, "hi48.m3u8"));
+	config_set_int("applemusic", "quality", 3);
+	amphls_alac_tier(&cap, &floor);
 
 	// Atmos off + Hi-Res: never the Atmos variant, even when the track has it.
 	config_set_int("applemusic", "atmos", 0);
@@ -696,7 +739,7 @@ int main(void) {
 	unlink(config_path);
 	(void)config_init(config_path); // no file yet: defaults are fine
 	pick_atmos_checks();
-	config_set_int("applemusic", "quality", 2);
+	config_set_int("applemusic", "quality", 3);
 	config_set("applemusic", "storefront", "jp");
 
 	ampapi_song_t track = {0};
@@ -725,7 +768,7 @@ int main(void) {
 	assert(decoder_codec_name(dec) && strcmp(decoder_codec_name(dec), "ALAC") == 0);
 	assert(!decoder_is_lossy(dec));
 	assert(decoder_channels(dec) == 2);
-	assert(decoder_sample_rate(dec) == 44100);
+	assert(decoder_sample_rate(dec) == AU_RATE);
 	assert(decoder_source_bits(dec) == 16);
 
 	short pcm[512 * 2];

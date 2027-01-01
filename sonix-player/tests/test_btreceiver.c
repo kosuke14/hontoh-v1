@@ -156,6 +156,7 @@ void bluetooth_receiver_ask_to_stream(void) { stream_asks++; }
 static int realtime_calls;
 void thread_be_realtime(const char *name, int priority) { (void)name; (void)priority; realtime_calls++; }
 void thread_be_background(const char *name) { (void)name; }
+void thread_be_low_priority(const char *name) { (void)name; }
 /* Receiver mode asks the Bluetooth worker to raise bluealsa's A2DP codec
  * thread too, not only the transmitter's encoder. */
 static int promote_requests;

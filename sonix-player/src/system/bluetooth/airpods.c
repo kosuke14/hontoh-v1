@@ -849,7 +849,10 @@ static bool fake_session(void) {
 
 static void *airpods_worker(void *unused) {
 	(void)unused;
-	thread_be_background("airpods");
+	// Nice 10, not SCHED_IDLE: this worker talks to the AirPods over their
+	// control link with its own deadlines, and an idle-class thread barely
+	// runs while anything else is on the core (see bluetooth.c's worker).
+	thread_be_low_priority("airpods");
 
 	for (;;) {
 		char mac[MAC_LEN];
