@@ -692,7 +692,7 @@ static void amp_net_progress(amp_source_t *st, size_t bytes) {
 		want = (double)AMP_FILE_HEADER_SIZE;
 	}
 	st->start_reserve = (long)want;
-	if (!st->cache_persist && (long)st->pace_bytes < st->start_reserve) {
+	if ((long)st->pace_bytes < st->start_reserve) {
 		st->pace_bytes = (size_t)st->start_reserve;
 		if (st->pace_bytes > (size_t)AMP_PACE_MAX) {
 			st->pace_bytes = (size_t)AMP_PACE_MAX;
@@ -817,33 +817,43 @@ static int flush_batch(amp_source_t *st, char *error, size_t error_size) {
 	if (!source_key(st, st->batch.uri, &key, error, error_size)) {
 		return -1;
 	}
+	uint8_t *plain = NULL;
+	size_t plain_cap = 0;
 	for (int i = 0; i < st->batch.count; i++) {
 		const ampfp4_sample_t *s = &st->frag.samples[st->batch.items[i].sample_index];
 		size_t hs = frame_header_size(&st->init);
 		if (st->emit_len + hs + s->size > AMP_EMIT_SIZE) { // unreachable under the batch bound
+			free(plain);
 			snprintf(error, error_size, "amp_emit_overflow");
 			return -1;
 		}
 		const uint8_t *cipher = st->batch.items[i].cbc.aligned;
 		size_t clen = st->batch.items[i].cbc.aligned_len;
-		uint8_t *plain = malloc(clen ? clen : 1);
-		if (!plain) {
-			snprintf(error, error_size, "amp_out_of_memory");
-			return -1;
+		if (!plain || clen > plain_cap) {
+			uint8_t *grown = realloc(plain, clen ? clen : 1);
+			if (!grown) {
+				free(plain);
+				snprintf(error, error_size, "amp_out_of_memory");
+				return -1;
+			}
+			plain = grown;
+			plain_cap = clen ? clen : 1;
 		}
 		if (clen) {
 			memcpy(plain, cipher, clen);
 		}
-		ampfairplay_decrypt_sample(&key, plain, clen);
+		if (plain) {
+			ampfairplay_decrypt_sample(&key, plain, clen);
+		}
 		long payload_offset = (st->file_pos - AMP_FILE_HEADER_SIZE) + (long)st->emit_len;
 		amp_index_note(st, payload_offset);
-		ampfp4_reassemble(s, plain, clen, st->batch.items[i].cbc.tail,
+		ampfp4_reassemble(s, plain ? plain : cipher, clen, st->batch.items[i].cbc.tail,
 						  st->batch.items[i].cbc.tail_len, st->emit + st->emit_len + hs);
 		write_frame_header(st->emit + st->emit_len, &st->init, s->size);
 		st->emit_len += hs + s->size;
 		st->timeline_ticks += s->duration;
-		free(plain);
 	}
+	free(plain);
 	st->batch.count = 0;
 	st->batch.out_bytes = 0;
 	st->concat_used = 0;
@@ -1322,7 +1332,7 @@ static int amp_cache_max_mb(void) {
 }
 
 bool ampstream_cache_active(void) {
-	return amp_card_ready() && config_get_int("applemusic", "cache_play", 1) != 0;
+	return amp_card_ready() && config_get_int("applemusic", "cache_play", 0) != 0;
 }
 
 static bool amp_cache_dir_path(char *out, size_t out_size) {
@@ -2166,12 +2176,11 @@ void ampstream_cache_clear(void) {
 
 static bool amp_source_open(streambridge_source_t *src, char *error, size_t error_size) {
 	amp_source_t *st = src->user;
-	// The bridge worker starts as a nice-10 background thread, but while it
-	// is feeding the active Apple Music stream it is on the playback critical
-	// path: keep it at the ordinary foreground share so UI and decoder work
-	// cannot delay a segment fetch/decrypt until the read-ahead runs dry.
-	// Linux nice values are per-thread; who=0 targets this thread.
-	(void)setpriority(PRIO_PROCESS, 0, 0);
+	// Keep the active producer below the interface and decoder. It only has
+	// to stay a few seconds ahead of playback, and running it at nice 0 while
+	// decrypting/downloading made scrolling and lyrics stutter on the single
+	// core. Nice 5 still gets a fair slice when a segment has to arrive.
+	(void)setpriority(PRIO_PROCESS, 0, 5);
 	st->src = src;
 	st->net_bytes = 0;
 	st->net_probe_accum_ms = 0;
@@ -2372,9 +2381,9 @@ static bool amp_source_open(streambridge_source_t *src, char *error, size_t erro
 	if (!have_est) {
 		st->start_reserve = AMP_FILE_PRIME_BYTES;
 	}
-	st->pace_bytes = st->cache_persist ? 0 : (size_t)AMP_PACE_MAX;
+	st->pace_bytes = (size_t)AMP_PACE_MAX;
 	st->started_ms = amp_now_ms();
-	if (!st->cache_persist && have_est && st->list.total_duration > 0.5 &&
+	if (have_est && st->list.total_duration > 0.5 &&
 		total_est > AMP_FILE_HEADER_SIZE) {
 		st->pace_bytes = (size_t)AMP_PACE_MIN;
 		st->bytes_per_sec = (double)(total_est - AMP_FILE_HEADER_SIZE) / st->list.total_duration;
@@ -2386,7 +2395,7 @@ static bool amp_source_open(streambridge_source_t *src, char *error, size_t erro
 		}
 		st->pace_bytes = (size_t)ahead;
 	}
-	if (!st->cache_persist && (long)st->pace_bytes < st->start_reserve) {
+	if ((long)st->pace_bytes < st->start_reserve) {
 		st->pace_bytes = (size_t)st->start_reserve;
 		if (st->pace_bytes > (size_t)AMP_PACE_MAX) {
 			st->pace_bytes = (size_t)AMP_PACE_MAX;
@@ -2635,12 +2644,6 @@ static int amp_source_do_jump(amp_source_t *st, streambridge_source_t *src, char
 // Called on the producer thread; sleeps between 50 ms cancellation checks.
 static bool producer_pace(amp_source_t *st, streambridge_source_t *src, char *error,
 						  size_t error_size) {
-	if (st->cache_persist) {
-		// Cache-while-playing is filling the persistent card copy so the
-		// current track and the next one or two stay playable offline: let it
-		// reach the end instead of stopping at the 15 s streaming window.
-		return true;
-	}
 	if (!st->pace_bytes || st->slot_index < 0 || st->slot_index >= 2) {
 		return true;
 	}
@@ -2731,6 +2734,7 @@ static long amp_source_read(streambridge_source_t *src, void *out, size_t bytes,
 	(void)bytes;
 	amp_source_t *st = src->user;
 	size_t since_flush = 0;
+	int retries = 0;
 	for (;;) {
 		if (src->stale(src)) {
 			snprintf(error, error_size, "canceled");
@@ -2779,8 +2783,21 @@ static long amp_source_read(streambridge_source_t *src, void *out, size_t bytes,
 					continue;
 				}
 			}
+			// Occasional HTTP/network hiccups should not end the whole track
+			// with "could not fetch stream": retry a failed fragment fetch a
+			// few times with backoff before giving up.
+			bool fetch_error = strcmp(error, "amp_fetch_failed") == 0 ||
+							   strcmp(error, "amp_fetch_short") == 0;
+			if (fetch_error && !src->stale(src) && !amp_jump_pending(st) &&
+				retries < 3) {
+				retries++;
+				fprintf(stderr, "ampstream: fetch failed (%s); retry %d\n", error, retries);
+				usleep((useconds_t)retries * 350000);
+				continue;
+			}
 			return -1;
 		}
+		retries = 0;
 		if (r == 0) {
 			if (amp_jump_pending(st)) {
 				int jr = amp_source_do_jump(st, src, error, error_size);

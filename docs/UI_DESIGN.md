@@ -135,3 +135,26 @@ accent changes repaint every adopting page automatically.
   than frame 0, produced-frame accounting is always updated on flush, and the
   audio thread restarts the stream source if a jump producer dies before the
   requested point, so large seek-bar jumps recover instead of stopping.
+
+### Temporary logo, DAC refinements, Apple Music performance and HIG motion (1.0.7 update)
+- The temporary logo is the Lucide **scan-box** icon in flat bright magenta
+  (`#FF2BD6`), regenerated for the app header, About/version screen, boot
+  JPEGs and README banner.
+- DAC mode: the rate readout uses a fixed size calibrated so four digits plus
+  ` kHz` (`8888 kHz`) span the panel width, left-aligned; longer strings
+  auto-shrink to fit. Disconnected DAC shows `0 kHz`. While DAC mode owns the
+  screen the screensaver is suppressed, direct video is suspended on screen
+  off, and the DAC frame is rendered before the backlight returns so touch
+  works immediately without a swipe.
+- Apple Music: cache-while-playing is now opt-in (off by default) and, when
+  enabled, paced ahead of playback instead of written at full speed. Fragment
+  HTTP fetches retry transient failures before ending the track; the stream
+  producer stays below the interface (nice 5). The V1 skips the full-screen
+  lyrics bitmap mask layer during scrolling. Home shelves and Library albums
+  build progressively in small timer batches with an inline Material progress
+  ring (no full-screen modal veil).
+- Apple HIG-style motion: shared eased state transitions (110 ms press
+  feedback, 240 ms state/release transitions, ease-out/emphasised curves,
+  disabled by Appearance → UI animations) apply to buttons, cards, rows,
+  switches, sliders, pills, Apple Music tabs, quick-panel page dots, popovers,
+  toasts and the power menu.

@@ -7,6 +7,9 @@
 extern lv_obj_t *amp_screen;
 void amppage_init(gui_config_t *cfg);
 
+// Headless UI suites: build tabs/shelves synchronously instead of via timers.
+void amppage_set_instant(bool instant);
+
 // The catalog album's tracks, in the list page the search uses. False when
 // a job is already running or the guest is not configured. The track menu
 // calls it on a playing Apple Music track's album.

@@ -2621,9 +2621,20 @@ static void lyrics_progress_apply(int32_t progress) {
 // rendering the column into a layer of its own and masking it, which is fine
 // once a scroll step and far too much for every frame of a swipe.
 static void lyrics_fade(bool on) {
+#ifdef HOST_BUILD
+	(void)on;
+#else
+	// The V1's single core cannot afford a full-screen alpha layer (the
+	// bitmap mask forces one) on every 16 ms scroll animation frame; the
+	// words step smoothly without the edge fade. Wider boards keep it.
+	if (bp_is_tempotec_v1()) {
+		(void)on;
+		return;
+	}
 	if (lyrics_view && lyrics_mask_pixels) {
 		lv_obj_set_style_bitmap_mask_src(lyrics_view, on ? &lyrics_mask : NULL, 0);
 	}
+#endif
 }
 
 static void lyrics_progress_exec(void *obj, int32_t value) {

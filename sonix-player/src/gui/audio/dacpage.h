@@ -22,4 +22,7 @@ void dacpage_init(gui_config_t *cfg);
 // guards elsewhere to ask.
 bool dacpage_is_holding(void);
 
+void dacpage_screen_off(void);
+void dacpage_screen_on(void);
+
 #endif /* DACPAGE_H */

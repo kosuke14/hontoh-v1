@@ -5,6 +5,7 @@
 #include "src/gui/shell/spinner.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/config.h"
 
 #include <string.h>
 
@@ -39,6 +40,31 @@
 
 static lv_obj_t *veil;
 static lv_obj_t *card;
+
+static void toast_in_exec(void *var, int32_t value) {
+	lv_obj_t *c = (lv_obj_t *)var;
+	if (c != card) return;
+	lv_obj_set_style_translate_y(c, value, 0);
+}
+
+static void toast_anim_in(void) {
+	if (!card) return;
+	if (!config_get_bool("ui", "animations", true)) {
+		lv_anim_delete(card, toast_in_exec);
+		lv_obj_set_style_translate_y(card, 0, 0);
+		return;
+	}
+	lv_anim_delete(card, toast_in_exec);
+	lv_obj_set_style_translate_y(card, 10, 0);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, card);
+	lv_anim_set_exec_cb(&a, toast_in_exec);
+	lv_anim_set_values(&a, 10, 0);
+	lv_anim_set_duration(&a, 220);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_start(&a);
+}
 static lv_obj_t *icon;
 static lv_obj_t *label;
 static lv_timer_t *hide_timer;
@@ -180,6 +206,7 @@ static void show(const lv_image_dsc_t *glyph, lv_color_t colour, const char *tex
 	lv_label_set_text(label, shown);
 	lv_obj_set_hidden(veil, false);
 	lv_obj_move_foreground(veil);
+	toast_anim_in();
 	lv_timer_set_period(hide_timer, shown_for(shown));
 	lv_timer_reset(hide_timer);
 	lv_timer_resume(hide_timer);
@@ -211,6 +238,7 @@ void toast_busy(const char *text) {
 	lv_label_set_text(label, shown);
 	lv_obj_set_hidden(veil, false);
 	lv_obj_move_foreground(veil);
+	toast_anim_in();
 }
 
 void toast_busy_end(void) {

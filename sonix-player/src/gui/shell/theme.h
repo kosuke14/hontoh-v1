@@ -156,6 +156,8 @@ lv_color_t theme_error_color(void);
 // Material 3 motion paths (emphasized decelerate / standard) for smooth UI.
 int32_t theme_motion_emphasized(const lv_anim_t *a);
 int32_t theme_motion_standard(const lv_anim_t *a);
+void theme_refresh_motion(void);
+void theme_apply_motion(lv_obj_t *obj);
 
 // Component helpers implementing the M3 interaction model: tonal containers,
 // state layers and rounded-rectangle (not circle) shapes.

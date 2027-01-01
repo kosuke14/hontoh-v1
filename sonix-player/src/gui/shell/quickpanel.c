@@ -831,7 +831,14 @@ static void page_dots_refresh(void) {
 			continue;
 		}
 		lv_obj_set_style_bg_color(page_dot[i], theme()->text_primary, 0);
-		lv_obj_set_style_bg_opa(page_dot[i], i == page_now ? LV_OPA_COVER : LV_OPA_30, 0);
+		lv_obj_set_style_bg_color(page_dot[i], theme()->text_primary, LV_STATE_CHECKED);
+		lv_obj_set_style_bg_opa(page_dot[i], LV_OPA_30, 0);
+		lv_obj_set_style_bg_opa(page_dot[i], LV_OPA_COVER, LV_STATE_CHECKED);
+		if (i == page_now) {
+			lv_obj_add_state(page_dot[i], LV_STATE_CHECKED);
+		} else {
+			lv_obj_remove_state(page_dot[i], LV_STATE_CHECKED);
+		}
 		lv_obj_set_hidden(page_dot[i], i >= pages_used);
 	}
 }
@@ -3922,6 +3929,7 @@ void quickpanel_init(gui_config_t *cfg) {
 		lv_obj_set_style_shadow_width(page_dot[i], 0, 0);
 		lv_obj_set_style_pad_all(page_dot[i], 0, 0);
 		lv_obj_set_clickable(page_dot[i], false);
+		theme_apply_motion(page_dot[i]);
 	}
 
 	// Edit mode (see the note over edit_set): the long press that starts it, and

@@ -16,6 +16,7 @@
 #include "src/system/device/ota.h"
 #include "src/gui/library/browser.h"
 #include "src/gui/settings/screensaver.h"
+#include "src/gui/audio/dacpage.h"
 #include "src/gui/video/videoplayer_ui.h"
 #include "src/gui/video/badapple_ui.h"
 #include "src/system/device/system.h"
@@ -1845,6 +1846,7 @@ void power_screen_off(void) {
 	// Release direct-fb video before the wake hook renders the screensaver.
 	videoplayer_ui_suspend();
 	badapple_ui_suspend();
+	dacpage_screen_off();
 
 	// With the panel dark, draw what the next wake should open on straight
 	// into the framebuffer. Unblanking presents whatever the framebuffer
@@ -2078,6 +2080,10 @@ void power_screen_on(void) {
 		// the panel -- the moment before this is when the reset white could show.
 		backlight_hold_until_panel_shows();
 	}
+	// DAC mode renders straight into the framebuffer in a landscape video mode.
+	// Re-enter it and draw the DAC screen now, while the backlight is still
+	// held down, so the first visible frame after wake is the DAC UI itself.
+	dacpage_screen_on();
 	// The picture is on the glass. Restore brightness in one write rather than
 	// adding a visible fade to every wake. Do not shorten the guarded panel
 	// initialization above: that would expose its white reset frame.

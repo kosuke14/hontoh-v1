@@ -1453,6 +1453,7 @@ lv_obj_t *settingsrow_pills_group(lv_obj_t *card, const char *caption, lv_obj_t 
 
 static lv_obj_t *pill_make(lv_obj_t *parent, const char *label_text, int value, lv_event_cb_t cb) {
 	lv_obj_t *btn = lv_btn_create(parent);
+	theme_apply_motion(btn);
 	lv_obj_set_size(btn, LV_SIZE_CONTENT, compact_rows() ? 36 : 56);
 	// Eight and not twelve on the V1: a row of pills is as narrow as its
 	// longest label times how many there are, and the player's layout row now
@@ -1467,6 +1468,7 @@ static lv_obj_t *pill_make(lv_obj_t *parent, const char *label_text, int value, 
 	lv_obj_t *label = lv_label_create(btn);
 	lv_label_set_text(label, label_text);
 	lv_obj_set_style_text_font(label, &font_ui_22, 0);
+	theme_apply_motion(label);
 	lv_obj_center(label);
 
 	return btn;
@@ -1484,19 +1486,46 @@ void settingsrow_pill_active(lv_obj_t *pill, bool active) {
 	if (!pill) {
 		return;
 	}
-	// Liquid Glass pills are dark glass with light ink -- an idle one the panel
-	// ground, the chosen one the accent -- so the label keeps real contrast
-	// instead of white type on a white frost. A little of the backdrop shows
-	// through both.
+	// Apple HIG-style selection: state-driven styles with an eased transition
+	// (see theme.c) instead of snapping colours. The base selector is the idle
+	// pill, the CHECKED selector is the selected pill; toggling LV_STATE_CHECKED
+	// lets LVGL interpolate both fill and label ink.
+	lv_obj_t *label = lv_obj_get_child(pill, 0);
+	lv_color_t idle_bg, chosen_bg, idle_ink, chosen_ink;
+	lv_opa_t idle_opa, chosen_opa;
 	if (theme_is_liquid_glass()) {
-		lv_obj_set_style_bg_color(pill, active ? theme()->accent : theme()->panel, 0);
-		lv_obj_set_style_bg_opa(pill, active ? THEME_GLASS_ACCENT_OPA : THEME_GLASS_PANEL_OPA, 0);
-		lv_obj_set_style_text_color(lv_obj_get_child(pill, 0), active ? theme_on_accent() : theme()->text_primary, 0);
-		return;
+		idle_bg = theme()->panel;
+		chosen_bg = theme()->accent;
+		idle_opa = THEME_GLASS_PANEL_OPA;
+		chosen_opa = THEME_GLASS_ACCENT_OPA;
+		idle_ink = theme()->text_primary;
+		chosen_ink = theme_on_accent();
+	} else {
+		idle_bg = theme()->surface_pressed;
+		chosen_bg = theme()->accent;
+		idle_opa = LV_OPA_COVER;
+		chosen_opa = LV_OPA_COVER;
+		idle_ink = theme()->text_primary;
+		chosen_ink = theme_on_accent();
 	}
-	lv_obj_set_style_bg_color(pill, active ? theme()->accent : theme()->surface_pressed, 0);
-	lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
-	lv_obj_set_style_text_color(lv_obj_get_child(pill, 0), active ? theme_on_accent() : theme()->text_primary, 0);
+	lv_obj_set_style_bg_color(pill, idle_bg, 0);
+	lv_obj_set_style_bg_color(pill, chosen_bg, LV_STATE_CHECKED);
+	lv_obj_set_style_bg_opa(pill, idle_opa, 0);
+	lv_obj_set_style_bg_opa(pill, chosen_opa, LV_STATE_CHECKED);
+	if (label) {
+		lv_obj_set_style_text_color(label, idle_ink, 0);
+		lv_obj_set_style_text_color(label, chosen_ink, LV_STATE_CHECKED);
+		if (active) {
+			lv_obj_add_state(label, LV_STATE_CHECKED);
+		} else {
+			lv_obj_remove_state(label, LV_STATE_CHECKED);
+		}
+	}
+	if (active) {
+		lv_obj_add_state(pill, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(pill, LV_STATE_CHECKED);
+	}
 }
 
 // ---------------------------------------------------------------------------

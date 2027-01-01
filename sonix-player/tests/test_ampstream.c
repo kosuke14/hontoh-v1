@@ -732,8 +732,10 @@ int main(void) {
 	snprintf(g_sd_root, sizeof(g_sd_root), "%s", "/tmp/sonix-ampstream-sd-XXXXXX");
 	assert(mkdtemp(g_sd_root) != NULL);
 	assert(setenv("SONIX_TEST_SD_ROOT", g_sd_root, 1) == 0);
-	// Cache-while-playing is on by default when the card is present; the
-	// streaming pipeline below checks non-cache paths first.
+	// Cache-while-playing is opt-in and off by default; the streaming pipeline
+	// below checks non-cache paths first after verifying the switch works.
+	assert(!ampstream_cache_active());
+	config_set_int("applemusic", "cache_play", 1);
 	assert(ampstream_cache_active());
 	config_set_int("applemusic", "cache_play", 0);
 	// ---- the fixtures and the fakes ----

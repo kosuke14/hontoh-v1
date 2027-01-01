@@ -6,6 +6,7 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/config.h"
 
 // The track menu carries ten rows on the delete-track variant, and the card
 // scrolls when they do not fit the panel (see popover_show); the cap only
@@ -18,6 +19,12 @@
 
 static lv_obj_t *veil; // full-screen, catches the tap that dismisses
 static lv_obj_t *card;
+
+static void popover_in_exec(void *var, int32_t value) {
+	lv_obj_t *c = (lv_obj_t *)var;
+	if (c != card) return;
+	lv_obj_set_style_translate_y(c, value, 0);
+}
 
 static popover_item_t items_copy[POPOVER_MAX_ITEMS];
 static int items_count;
@@ -210,4 +217,19 @@ void popover_show_editor(lv_obj_t *anchor, const popover_item_t *items, int coun
 	theme_glass_dialog(card); // opaque frost under Liquid Glass, never see-through
 	lv_obj_set_hidden(veil, false);
 	lv_obj_move_foreground(veil);
+	if (config_get_bool("ui", "animations", true)) {
+		lv_anim_delete(card, popover_in_exec);
+		lv_obj_set_style_translate_y(card, 8, 0);
+		lv_anim_t a;
+		lv_anim_init(&a);
+		lv_anim_set_var(&a, card);
+		lv_anim_set_exec_cb(&a, popover_in_exec);
+		lv_anim_set_values(&a, 8, 0);
+		lv_anim_set_duration(&a, 200);
+		lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+		lv_anim_start(&a);
+	} else {
+		lv_anim_delete(card, popover_in_exec);
+		lv_obj_set_style_translate_y(card, 0, 0);
+	}
 }

@@ -23,6 +23,7 @@
 #include "src/system/audio/powersound.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/config.h"
 #include "src/system/device/power.h"
 #include "src/system/device/system.h"
 #include "src/system/streaming/qobuzcache.h"
@@ -59,6 +60,9 @@
 #define CANCEL_SIZE bp_pick(52, 76)
 
 static lv_obj_t *panel;
+static lv_obj_t *pm_pills;
+static lv_obj_t *pm_cancel;
+static lv_obj_t *pm_cancel_label;
 
 typedef struct {
 	lv_obj_t *pill; // the visible track
@@ -89,6 +93,36 @@ bool powermenu_is_open(void) { return panel && !lv_obj_is_hidden(panel); }
 
 static void slide_reset(slide_t *s);
 
+static void pm_content_exec(void *var, int32_t value) {
+	lv_obj_t *o = (lv_obj_t *)var;
+	if (o && lv_obj_is_in_widget_tree(o)) {
+		lv_obj_set_style_translate_y(o, value, 0);
+	}
+}
+
+static void pm_slide_content(int from, int to, uint32_t ms, lv_anim_completed_cb_t done) {
+	lv_obj_t *parts[] = {pm_pills, pm_cancel, pm_cancel_label};
+	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+		lv_obj_t *o = parts[i];
+		if (!o) continue;
+		lv_anim_delete(o, pm_content_exec);
+		if (!config_get_bool("ui", "animations", true) || ms == 0) {
+			lv_obj_set_style_translate_y(o, to, 0);
+			continue;
+		}
+		lv_obj_set_style_translate_y(o, from, 0);
+		lv_anim_t a;
+		lv_anim_init(&a);
+		lv_anim_set_var(&a, o);
+		lv_anim_set_exec_cb(&a, pm_content_exec);
+		lv_anim_set_values(&a, from, to);
+		lv_anim_set_duration(&a, ms);
+		lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+		if (done && o == pm_pills) lv_anim_set_completed_cb(&a, done);
+		lv_anim_start(&a);
+	}
+}
+
 void powermenu_show(void) {
 	if (!panel) {
 		return;
@@ -99,15 +133,33 @@ void powermenu_show(void) {
 
 	lv_obj_set_hidden(panel, false);
 	lv_obj_move_foreground(panel);
+	pm_slide_content(16, 0, 260, NULL);
 	power_hold_screen_on(true);
 }
 
-static void hide(void) {
+static void hide_done_cb(lv_anim_t *a) {
+	(void)a;
 	if (panel) {
 		lv_obj_set_hidden(panel, true);
 	}
+	pm_slide_content(0, 0, 0, NULL);
 	power_hold_screen_on(false);
 	power_notify_activity();
+}
+
+static void hide(void) {
+	if (panel && !lv_obj_is_hidden(panel)) {
+		if (config_get_bool("ui", "animations", true)) {
+			pm_slide_content(0, 14, 180, hide_done_cb);
+		} else {
+			lv_obj_set_hidden(panel, true);
+			power_hold_screen_on(false);
+			power_notify_activity();
+		}
+	} else {
+		power_hold_screen_on(false);
+		power_notify_activity();
+	}
 }
 
 static void async_show_cb(void *unused) {
@@ -318,6 +370,7 @@ void powermenu_init(gui_config_t *cfg) {
 
 	// The two pills, upper third of the screen, like the real thing.
 	lv_obj_t *pills = lv_obj_create(panel);
+	pm_pills = pills;
 	lv_obj_set_size(pills, lv_pct(100), LV_SIZE_CONTENT);
 	lv_obj_align(pills, LV_ALIGN_TOP_MID, 0, cfg->top_bar_height + bp_pick(28, 70));
 	lv_obj_set_style_bg_opa(pills, 0, 0);
@@ -337,6 +390,7 @@ void powermenu_init(gui_config_t *cfg) {
 	// Cancel: a round button at the bottom centre that goes red under the
 	// finger, with its label floating underneath.
 	lv_obj_t *cancel = lv_btn_create(panel);
+	pm_cancel = cancel;
 	lv_obj_set_size(cancel, CANCEL_SIZE, CANCEL_SIZE);
 	lv_obj_align(cancel, LV_ALIGN_BOTTOM_MID, 0, bp_pick(-58, -84));
 	lv_obj_set_style_radius(cancel, 12, 0);
@@ -355,6 +409,7 @@ void powermenu_init(gui_config_t *cfg) {
 	lv_obj_center(cancel_icon);
 
 	lv_obj_t *cancel_label = lv_label_create(panel);
+	pm_cancel_label = cancel_label;
 	lv_label_set_text(cancel_label, tr("cancel"));
 	lv_obj_set_style_text_font(cancel_label, &font_ui_24, 0);
 	lv_obj_set_style_text_color(cancel_label, lv_color_white(), 0);

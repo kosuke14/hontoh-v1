@@ -56,6 +56,52 @@ static lv_color_t g_md3_on_surface_variant, g_md3_error;
 // property for the flat themes lets the stock scrollbar show through again.
 static lv_style_t theme_style_scrollbar;
 
+// Apple HIG-style motion: short press feedback eased out (~110 ms), slightly
+// longer state/settle transitions (~240 ms) on emphasised ease-out, all
+// disabled when Appearance > UI animations is off. Shared descriptors keep the
+// style-transition table small.
+static lv_style_t theme_style_motion_base;
+static lv_style_t theme_style_motion_press;
+static lv_style_t theme_style_motion_checked;
+static lv_style_transition_dsc_t theme_trans_base;
+static lv_style_transition_dsc_t theme_trans_press;
+static lv_style_transition_dsc_t theme_trans_state;
+static const lv_style_prop_t theme_motion_props[] = {
+	LV_STYLE_BG_COLOR, LV_STYLE_BG_OPA,
+	LV_STYLE_TEXT_COLOR, LV_STYLE_TEXT_OPA,
+	LV_STYLE_IMAGE_RECOLOR, LV_STYLE_IMAGE_RECOLOR_OPA,
+	LV_STYLE_BORDER_COLOR, LV_STYLE_BORDER_OPA, LV_STYLE_BORDER_WIDTH,
+	LV_STYLE_OUTLINE_COLOR, LV_STYLE_OUTLINE_OPA, LV_STYLE_OUTLINE_WIDTH,
+	LV_STYLE_SHADOW_WIDTH, LV_STYLE_SHADOW_OPA, LV_STYLE_RADIUS,
+	LV_STYLE_OPA, LV_STYLE_TRANSLATE_X, LV_STYLE_TRANSLATE_Y,
+	LV_STYLE_TRANSFORM_WIDTH, LV_STYLE_TRANSFORM_HEIGHT,
+	LV_STYLE_TRANSFORM_SCALE_X, LV_STYLE_TRANSFORM_SCALE_Y,
+	0,
+};
+
+void theme_refresh_motion(void) {
+	bool on = config_get_bool("ui", "animations", true);
+	theme_trans_base.time = on ? 240 : 0;
+	theme_trans_base.delay = 0;
+	theme_trans_press.time = on ? 110 : 0;
+	theme_trans_press.delay = 0;
+	theme_trans_state.time = on ? 240 : 0;
+	theme_trans_state.delay = 0;
+}
+
+void theme_apply_motion(lv_obj_t *obj) {
+	if (!obj) {
+		return;
+	}
+	lv_obj_add_style(obj, &theme_style_motion_base, LV_PART_MAIN);
+	lv_obj_add_style(obj, &theme_style_motion_base, LV_PART_INDICATOR);
+	lv_obj_add_style(obj, &theme_style_motion_base, LV_PART_KNOB);
+	lv_obj_add_style(obj, &theme_style_motion_press, LV_PART_MAIN | LV_STATE_PRESSED);
+	lv_obj_add_style(obj, &theme_style_motion_press, LV_PART_KNOB | LV_STATE_PRESSED);
+	lv_obj_add_style(obj, &theme_style_motion_checked, LV_PART_MAIN | LV_STATE_CHECKED);
+	lv_obj_add_style(obj, &theme_style_motion_checked, LV_PART_INDICATOR | LV_STATE_CHECKED);
+}
+
 static void theme_scrollbar_apply_cb(lv_theme_t *th, lv_obj_t *obj) {
 	(void)th;
 	// Both selectors: the stock theme opacifies the scrollbar again while the
@@ -63,6 +109,13 @@ static void theme_scrollbar_apply_cb(lv_theme_t *th, lv_obj_t *obj) {
 	// style outranks a plain one regardless of the order they were added in.
 	lv_obj_add_style(obj, &theme_style_scrollbar, LV_PART_SCROLLBAR);
 	lv_obj_add_style(obj, &theme_style_scrollbar, LV_PART_SCROLLBAR | LV_STATE_SCROLLED);
+	// Every stock interactive control gets the shared eased state transitions
+	// (press/release, checked/unchecked) without each page opting in.
+	if (lv_obj_check_type(obj, &lv_button_class) || lv_obj_check_type(obj, &lv_switch_class) ||
+		lv_obj_check_type(obj, &lv_slider_class) || lv_obj_check_type(obj, &lv_roller_class) ||
+		lv_obj_check_type(obj, &lv_textarea_class) || lv_obj_check_type(obj, &lv_arc_class)) {
+		theme_apply_motion(obj);
+	}
 }
 
 // Wrap the display's stock theme in one of our own so every object built on
@@ -1122,6 +1175,42 @@ void theme_init(void) {
 	lv_style_set_radius(&theme_style_dialog_surface, 20);
 
 	lv_style_init(&theme_style_scrollbar);
+
+	lv_style_transition_dsc_init(&theme_trans_base, theme_motion_props,
+		theme_motion_emphasized, 240, 0, NULL);
+	lv_style_transition_dsc_init(&theme_trans_press, theme_motion_props,
+		theme_motion_emphasized, 110, 0, NULL);
+	lv_style_transition_dsc_init(&theme_trans_state, theme_motion_props,
+		theme_motion_standard, 240, 0, NULL);
+	theme_refresh_motion();
+
+	lv_style_init(&theme_style_motion_base);
+	lv_style_set_transition(&theme_style_motion_base, &theme_trans_base);
+	lv_style_init(&theme_style_motion_press);
+	lv_style_set_transition(&theme_style_motion_press, &theme_trans_press);
+	lv_style_init(&theme_style_motion_checked);
+	lv_style_set_transition(&theme_style_motion_checked, &theme_trans_state);
+
+	// Shared component styles carry the transitions too, so custom cards,
+	// settings rows, pills, tonal buttons, dialogs and switches animate their
+	// press/highlight even when they are plain lv_obj and lv_btn widgets.
+	lv_style_set_transition(&theme_style_card, &theme_trans_base);
+	lv_style_set_transition(&theme_style_card_pressed, &theme_trans_press);
+	lv_style_set_transition(&theme_style_switch, &theme_trans_base);
+	lv_style_set_transition(&theme_style_switch_track_checked, &theme_trans_state);
+	lv_style_set_transition(&theme_style_switch_checked, &theme_trans_state);
+	lv_style_set_transition(&theme_style_switch_knob, &theme_trans_base);
+	lv_style_set_transition(&theme_style_switch_knob_checked, &theme_trans_state);
+	lv_style_set_transition(&theme_style_accent_bg, &theme_trans_base);
+	lv_style_set_transition(&theme_style_slider_track, &theme_trans_base);
+	lv_style_set_transition(&theme_style_surface_container_high, &theme_trans_base);
+	lv_style_set_transition(&theme_style_surface_container_highest, &theme_trans_base);
+	lv_style_set_transition(&theme_style_primary_container, &theme_trans_base);
+	lv_style_set_transition(&theme_style_outline_border, &theme_trans_base);
+	lv_style_set_transition(&theme_style_tonal_button, &theme_trans_base);
+	lv_style_set_transition(&theme_style_tonal_icon, &theme_trans_base);
+	lv_style_set_transition(&theme_style_nav_active, &theme_trans_state);
+	lv_style_set_transition(&theme_style_dialog_surface, &theme_trans_base);
 
 	theme_resolve_boot_palette();
 

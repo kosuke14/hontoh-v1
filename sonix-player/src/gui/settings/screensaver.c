@@ -24,6 +24,7 @@
 #include "src/system/device/screensaverpics.h"
 #include "src/gui/video/videoplayer_ui.h"
 #include "src/gui/video/badapple_ui.h"
+#include "src/gui/audio/dacpage.h"
 
 // Movement that turns a press into a drag, and how long the slide that follows
 // the release lasts. The dismiss threshold itself is a quarter of the screen,
@@ -1107,6 +1108,15 @@ static void slide_to(int y) {
 }
 
 bool screensaver_prepare(void) {
+	if (dacpage_is_holding()) {
+		// DAC mode owns the display and its touch surface while the panel is
+		// blanked. Showing the saver here would flash it over the direct-fb
+		// DAC view and leave an invisible layer capturing touch until swiped.
+		if (screensaver_is_visible()) {
+			screensaver_hide();
+		}
+		return false;
+	}
 	if (!saver || !enabled) {
 		return false;
 	}

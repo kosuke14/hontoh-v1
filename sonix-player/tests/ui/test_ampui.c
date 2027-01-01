@@ -331,7 +331,7 @@ static unsigned long long test_cache_total;
 static int test_cache_clears;
 bool ampstream_cache_available(void) { return test_cache_available; }
 bool ampstream_cache_active(void) {
-	return test_cache_available && config_get_int("applemusic", "cache_play", 1) != 0;
+	return test_cache_available && config_get_int("applemusic", "cache_play", 0) != 0;
 }
 bool ampstream_cache_info(ampstream_cache_info_t *out) {
 	if (!out) {
@@ -1168,7 +1168,7 @@ static void test_signed_out_welcome(void) {
 	assert(cache_label);
 	cache_switch = child_of_type(lv_obj_get_parent(cache_label), &lv_switch_class);
 	assert(cache_switch && !lv_obj_has_state(cache_switch, LV_STATE_DISABLED));
-	assert(lv_obj_has_state(cache_switch, LV_STATE_CHECKED));
+	assert(!lv_obj_has_state(cache_switch, LV_STATE_CHECKED));
 	assert(find_label_with_text(lv_screen_active(), tr("amp_cache_usage")));
 	assert(find_label_with_text(lv_screen_active(), tr("amp_cache_free")));
 	assert(find_label_with_text(lv_screen_active(), "128.0 MB / 1.00 GB"));
@@ -2215,6 +2215,7 @@ int main(int argc, char **argv) {
 	theme_init();
 	popover_init();
 
+	amppage_set_instant(true);
 	amppage_init(&cfg);
 	lv_timer_handler();
 	lv_timer_handler();

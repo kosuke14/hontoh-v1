@@ -18,6 +18,7 @@
 #include "src/system/device/clock.h"
 #include "src/system/playback/device_state.h"
 #include "src/gui/shell/volumereadout.h"
+#include "src/system/device/power.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/audio/dacfont.h"
 #include <string.h>
@@ -35,6 +36,7 @@ static lv_timer_t *poll_timer;
 static unsigned last_serial = (unsigned)-1;
 static bool page_active;
 static bool land_active;
+static bool land_suspended;
 static lv_timer_t *land_timer;
 static lv_obj_t *land_touch;
 static int land_press_x, land_press_y;
@@ -625,10 +627,12 @@ static void land_render(void) {
 
 	char main_s[48], sub[48];
 	land_format_rate(&st, main_s, sizeof(main_s), sub, sizeof(sub));
-	if (!main_s[0]) snprintf(main_s, sizeof(main_s), "--");
+	if (!main_s[0]) snprintf(main_s, sizeof(main_s), "0 kHz");
 
-	// The huge sampling rate fills the upper half's height as far as its width
-	// allows and is left aligned, with no card or frame around it.
+	// Fixed typographic size calibrated to a four-digit rate plus " kHz"
+	// ("8888 kHz") spanning the panel width; left aligned. Longer strings
+	// (e.g. 352.8 kHz or DSD) shrink automatically to fit, never shorter
+	// ones stretching up to the width.
 	const int rate_x = 14;
 	const int rate_y0 = LAND_TOP_H + 1;
 	const int rate_y1 = 136;
@@ -638,9 +642,13 @@ static void land_render(void) {
 	if (ink_h < 1) ink_h = 1;
 	int nat_w = land_text_width(&dac_font_rate, main_s, 100);
 	int max_w = LAND_W - rate_x * 2;
+	int ref_w = land_text_width(&dac_font_rate, "8888 kHz", 100);
+	int scale = ref_w > 0 ? max_w * 100 / ref_w : 100;
+	if (nat_w > 0 && (nat_w * scale + 99) / 100 > max_w) {
+		scale = max_w * 100 / nat_w;
+	}
 	int scale_h = (rate_y1 - rate_y0) * 100 / ink_h;
-	int scale_w = nat_w > 0 ? max_w * 100 / nat_w : scale_h;
-	int scale = scale_h < scale_w ? scale_h : scale_w;
+	if (scale > scale_h) scale = scale_h;
 	if (scale < 35) scale = 35;
 	int draw_h = ink_h * scale / 100;
 	int gy = rate_y0 + ((rate_y1 - rate_y0) - draw_h) / 2 - top * scale / 100;
@@ -699,7 +707,7 @@ static void land_render(void) {
 }
 static void land_timer_cb(lv_timer_t *t) {
 	(void)t;
-	if (land_active) land_render();
+	if (land_active && !land_suspended && power_screen_is_on()) land_render();
 }
 static void landscape_leave(void) {
 	if (!land_active) return;
@@ -709,6 +717,7 @@ static void landscape_leave(void) {
 	land_pressed = false;
 	land_pressed_btn = 0;
 	land_status_tick = 0;
+	land_suspended = false;
 	display_video_leave();
 }
 static void dac_exit_from_landscape(void) {
@@ -790,6 +799,7 @@ static void landscape_enter(void) {
 	lv_obj_add_event_cb(land_touch, land_touch_cb, LV_EVENT_ALL, NULL);
 	lv_obj_move_foreground(land_touch);
 	land_active = true;
+	land_suspended = false;
 	land_status_tick = 0;
 	land_status_poll(true);
 	land_timer = lv_timer_create(land_timer_cb, 33, NULL);
@@ -897,4 +907,32 @@ void dacpage_init(gui_config_t *cfg) {
 
 	poll_timer = lv_timer_create(poll_cb, 250, NULL);
 	(void)poll_timer;
+}
+
+// Power calls these around a screen blank while the landscape DAC screen is
+// holding the display in direct-video mode. Suspending releases video mode so
+// the wake repaint cannot overwrite the DAC frame with the portrait page or a
+// screensaver; resuming re-enters video mode and redraws the DAC screen before
+// the backlight comes up. Keeping the screensaver suppressed in
+// screensaver_prepare() is what makes touch work immediately after wake.
+void dacpage_screen_off(void) {
+	if (!land_active || land_suspended) {
+		return;
+	}
+	land_suspended = true;
+	display_video_leave();
+}
+
+void dacpage_screen_on(void) {
+	if (!land_active || !land_suspended) {
+		return;
+	}
+	if (!display_video_enter()) {
+		land_suspended = false;
+		return;
+	}
+	display_video_set_landscape(true);
+	land_suspended = false;
+	land_status_tick = 0;
+	land_render();
 }

@@ -176,6 +176,7 @@ static void ui_animations_cb(lv_event_t *e) {
 	(void)e;
 	config_set_bool("ui", "animations", lv_obj_has_state(ui_animations_toggle, LV_STATE_CHECKED));
 	config_save();
+	theme_refresh_motion();
 }
 
 static void ui_ripple_cb(lv_event_t *e) {
