@@ -12,9 +12,18 @@
  *   two CS43198 DACs at I2C bus 3, 0x30 right / 0x33 left).  The AIC is
  *   configured with CBM_CFM (codec master) exactly like the stock card's
  *   snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_I2S | CBM_CFM), and its
- *   soft reset only completes once the codec-side bit clock runs.  The
- *   HBC3000 clock hub itself is outside this phase: playback start
- *   returns -2 while the codec side is not producing a bit clock.
+ *   soft reset only completes once the codec-side bit clock runs.
+ *
+ * The codec side is driven by hbc3000.c (the HBC3000 FPGA clock hub,
+ * stock sa_sound_hbc3000.ko port): au_play_start()/au_hub_start() power
+ * it, load its configuration and switch it to the configured rate's
+ * clocks (22.5792/24.576 MHz crystal families), then raise the run
+ * line, and only then is the AIC started; au_hub_release() powers both
+ * crystals back up and lowers the run line after the last stream
+ * stops.  The unused crystal is powered down 1 s into a running stream
+ * like the stock sound card's delayed work.  -2 from the start path
+ * means the hub could not be programmed (no hbc3000_fw blob linked, or
+ * the FPGA not answering over JTAG) or the DMA stalled.
  *
  * Memory: all buffers are static (no malloc).  The DMA and the CPU meet
  * in physical RAM: buffers are described to the PDMA by their physical
@@ -31,6 +40,7 @@
 #include <string.h>
 #include "hontoh/platform.h"
 #include "hontoh/audio.h"
+#include "hontoh/hbc3000.h"
 
 /* ---- Internal APIs (single definitions elsewhere; the prototypes are
  * duplicated here because this phase deliberately adds no private
@@ -121,6 +131,16 @@ static struct {
     struct audio_stream cap;
     uint8_t play_ring[AUDIO_RING_MAX] __attribute__((aligned(32)));
     uint8_t cap_ring[AUDIO_RING_MAX] __attribute__((aligned(32)));
+    /* HBC3000 clock hub: streams keeping the run line high, the rate
+     * its clocks are switched to, and the stock 1 s deferred power-down
+     * of the unused crystal. */
+    int hub_users;
+    uint32_t hub_rate;
+    int hub_xtal_done;
+    uint64_t hub_xtal_due;
+    /* Last x1600_audio_set_mute() request; a stream start only
+     * unmutes when the user did not mute. */
+    int user_mute;
 } au;
 
 /* Physical address of a kseg0/kseg1 pointer (64 MiB RAM at 0x0..). */
@@ -200,6 +220,74 @@ static uint32_t au_period_frames(uint32_t want)
     return p;
 }
 
+/* ---- HBC3000 clock hub ---------------------------------------------------
+ *
+ * Stock flow (compas soc_aic aic_slave_trigger + the V1 sound card):
+ * the hub's clocks are switched to the stream rate with the run line
+ * low, then the run line goes high and the AIC slave soft reset (inside
+ * x1600_aic_playback_start) completes against the codec-side bit
+ * clock.  One second into a running stream the unused crystal is
+ * powered down (stock snd_card_delay_work); on the last stream stop
+ * both crystals come back and the run line goes low (stock
+ * aic_trigger_stop).
+ */
+
+static void au_xtal_tick(void)
+{
+    if (au.hub_users == 0u || au.hub_xtal_done != 0)
+        return;
+    if ((int64_t)(x1600_ost_now_us() - au.hub_xtal_due) < 0)
+        return;
+    au.hub_xtal_done = 1;
+    (void)x1600_hbc3000_set_power_down(
+        x1600_hbc3000_xtal_index(au.hub_rate), 1);
+}
+
+/* Run line high with the hub on the clocks for `rate`.  Returns 0 or
+ * -1 when the hub could not be powered/programmed/retuned. */
+static int au_hub_start(uint32_t rate)
+{
+    if (au.hub_users != 0u) {
+        if (au.hub_rate == rate) {
+            au.hub_users++;
+            return 0;
+        }
+        /* Rate switch on a live clock domain: retune (the clock word
+         * write also re-enables both crystals). */
+    }
+
+    /* Power + configuration load; a no-op (misc write only) while the
+     * bitstream is loaded. */
+    if (x1600_hbc3000_enable() != 0)
+        return -1;
+    /* Clock word for the rate (mode 0 = PCM); leaves the run line low. */
+    if (x1600_hbc3000_set_samplerate(rate, HBC3000_MODE_PCM) < 0)
+        return -1;
+    /* From here the HBC3000 produces BCLK/LRCLK as the I2S master. */
+    if (x1600_hbc3000_start() != 0)
+        return -1;
+
+    au.hub_rate = rate;
+    au.hub_users++;
+    au.hub_xtal_done = 0;
+    au.hub_xtal_due = x1600_ost_now_us() + 1000000u;
+    return 0;
+}
+
+/* One stream stopped holding the hub.  On the last one: crystals back
+ * up, run line low (hub stays powered and loaded, like the stock
+ * card). */
+static void au_hub_release(void)
+{
+    if (au.hub_users == 0u)
+        return;
+    if (--au.hub_users != 0u)
+        return;
+    (void)x1600_hbc3000_set_power_down(
+        x1600_hbc3000_xtal_index(au.hub_rate), 0);
+    (void)x1600_hbc3000_stop();
+}
+
 /* Advance a stream's consumed/produced accounting from the raw DMA
  * cursor.  For playback the played region is zeroed behind the DMA so a
  * wrap-around plays silence; for capture it only tracks the cursor. */
@@ -208,6 +296,8 @@ static void au_update_pos(struct audio_stream *s, uint8_t *ring,
 {
     uint32_t delta;
     uint32_t off;
+
+    au_xtal_tick();
 
     if (hw >= s->ring_len)
         hw = 0;
@@ -262,7 +352,10 @@ int x1600_audio_init(void)
 
     if (x1600_aic_init() != 0)
         return -1;
-    /* The DACs must acknowledge; without them playback cannot sound. */
+    /* The DACs must acknowledge; without them playback cannot sound.
+     * HBC3000 init first drives DAC_PWR_EN (PA11) high so the probe
+     * below sees powered DACs (see hbc3000.c). */
+    x1600_hbc3000_init();
     if (x1600_cs43198_init() != 0)
         return -1;
 
@@ -271,6 +364,26 @@ int x1600_audio_init(void)
 }
 
 /* ---- Playback --------------------------------------------------------------- */
+
+/* Full stop of a running playback stream: AIC off, codec muted while
+ * the clocks go away, HBC3000 released, cursors reset to the
+ * CONFIGURED state. */
+static void au_play_halt(void)
+{
+    struct audio_stream *s = &au.play;
+
+    x1600_aic_playback_stop();
+    /* No analog mute line on the V1: silence is the CS43198 volume
+     * registers (unmuted again by the next au_play_start unless the
+     * user muted). */
+    (void)x1600_cs43198_set_mute(1);
+    au_hub_release();
+    s->wr_total = 0;
+    s->done_total = 0;
+    s->wr_off = 0;
+    s->prev_hw = 0;
+    s->state = AUDIO_CONFIGURED;
+}
 
 int x1600_audio_play_config(const struct hontoh_audio_config *cfg)
 {
@@ -284,7 +397,7 @@ int x1600_audio_play_config(const struct hontoh_audio_config *cfg)
         return -1;
 
     if (s->state == AUDIO_RUNNING)
-        x1600_aic_playback_stop();
+        au_play_halt();
 
     period = au_period_frames(cfg->period_frames);
 
@@ -316,25 +429,35 @@ int x1600_audio_play_config(const struct hontoh_audio_config *cfg)
     return 0;
 }
 
-/* Start the DMA + AIC on the first write after a configuration.  In the
+/* Start the DMA + AIC on the first write after a configuration.  The
+ * HBC3000 is powered, loaded and put on the rate's clocks first: in the
  * V1 codec-master topology the AIC soft reset only completes when the
- * codec side (HBC3000) is producing the bit clock: -2 means it is not. */
+ * codec side produces the bit clock.  -2 means the hub could not be
+ * programmed or the reset timed out (no bit clock). */
 static int au_play_start(void)
 {
     struct audio_stream *s = &au.play;
     int ret;
 
     memset(au_uncached(au.play_ring), 0, s->ring_len);
+
+    if (au_hub_start(s->rate) != 0)
+        return -2;
+
     ret = x1600_aic_playback_start(au_phys(au.play_ring), s->ring_len,
                                    s->period_bytes);
-    if (ret != 0)
+    if (ret != 0) {
+        au_hub_release();
         return ret;
+    }
 
     s->wr_total = 0;
     s->done_total = 0;
     s->wr_off = 0;
     s->prev_hw = 0;
     s->state = AUDIO_RUNNING;
+    if (au.user_mute == 0)
+        (void)x1600_cs43198_set_mute(0);
     return 0;
 }
 
@@ -402,12 +525,7 @@ int x1600_audio_play_stop(void)
     if (s->state != AUDIO_RUNNING)
         return 0;
 
-    x1600_aic_playback_stop();
-    s->wr_total = 0;
-    s->done_total = 0;
-    s->wr_off = 0;
-    s->prev_hw = 0;
-    s->state = AUDIO_CONFIGURED;
+    au_play_halt();
     return 0;
 }
 
@@ -435,23 +553,13 @@ int x1600_audio_play_drain(void)
     while (s->wr_total > s->done_total) {
         au_update_pos(s, au.play_ring, x1600_aic_playback_pos(), 1);
         if (x1600_ost_now_us() > deadline) {
-            x1600_aic_playback_stop();
-            s->wr_total = 0;
-            s->done_total = 0;
-            s->wr_off = 0;
-            s->prev_hw = 0;
-            s->state = AUDIO_CONFIGURED;
+            au_play_halt();
             return -2;
         }
         au_spin_us(AUDIO_POLL_US);
     }
 
-    x1600_aic_playback_stop();
-    s->wr_total = 0;
-    s->done_total = 0;
-    s->wr_off = 0;
-    s->prev_hw = 0;
-    s->state = AUDIO_CONFIGURED;
+    au_play_halt();
     return 0;
 }
 
@@ -475,8 +583,10 @@ int x1600_audio_capture_config(const struct hontoh_audio_config *cfg)
     if (au_check_config(cfg) != 0)
         return -1;
 
-    if (s->state == AUDIO_RUNNING)
+    if (s->state == AUDIO_RUNNING) {
         x1600_aic_capture_stop();
+        au_hub_release();
+    }
 
     period = au_period_frames(cfg->period_frames);
 
@@ -521,11 +631,18 @@ int x1600_audio_capture_read(void *data, size_t frames)
         return -1;
 
     if (s->state == AUDIO_CONFIGURED) {
-        int ret = x1600_aic_capture_start(au_phys(au.cap_ring),
-                                          s->ring_len, s->period_bytes);
+        int ret;
 
-        if (ret != 0)
+        /* The capture reset shares the transmit clocks: the HBC3000 run
+         * line must be high first, exactly like playback. */
+        if (au_hub_start(s->rate) != 0)
+            return -2;
+        ret = x1600_aic_capture_start(au_phys(au.cap_ring),
+                                      s->ring_len, s->period_bytes);
+        if (ret != 0) {
+            au_hub_release();
             return (ret < -1) ? -2 : -1;
+        }
         s->wr_total = 0;
         s->done_total = 0;
         s->wr_off = 0;
@@ -587,6 +704,7 @@ int x1600_audio_capture_stop(void)
         return 0;
 
     x1600_aic_capture_stop();
+    au_hub_release();
     s->wr_total = 0;
     s->done_total = 0;
     s->wr_off = 0;
@@ -608,18 +726,21 @@ int x1600_audio_set_mute(int mute)
 {
     if (x1600_audio_init() != 0)
         return -1;
+    au.user_mute = (mute != 0);
     return x1600_cs43198_set_mute(mute);
 }
 
-/* Stub: on the V1 the headphone/line/balanced/spdif switching is done by
- * the sound card through the HBC3000 (Output Port Switch control and
- * hbc3000_set_gpo / DAC_PWR_EN gpio), which is outside this phase.  The
- * call is accepted and ignored; both CS43198 DACs always receive the
- * stream. */
+/* Output route through the HBC3000 (the stock card's "Output Port
+ * Switch"): headphone and line-out share one analogue path on the V1
+ * and run the identical switch sequence (hbc3000.c
+ * x1600_hbc3000_output_route); the call also re-powers the CS43198s, so
+ * it belongs while no stream runs -- the next play_config() reloads the
+ * DAC registers, like the stock card. */
 int x1600_audio_output_select(int lineout)
 {
-    (void)lineout;
     if (x1600_audio_init() != 0)
         return -1;
+    x1600_hbc3000_output_route(lineout ? HBC3000_ROUTE_LINEOUT
+                                       : HBC3000_ROUTE_HP);
     return 0;
 }
