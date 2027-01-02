@@ -1,13 +1,13 @@
 /*
  * Hontoh RTOS - Ingenic X1600E bare-metal linker script - FULL PLAYER image.
  *
- * Same boot contract as link.x1600.ld (U-Boot legacy uImage loads the payload
- * at physical 0x80F00000 and jumps to 0x80F00000, kseg0 alias), but with the
- * RAM region sized for the ~30 MB player instead of the tiny foundation:
+ * Stage-1 runs at 0x80F00000 (kernel slot); the player is inflated to
+ * 0x81000000 so it never overlaps the loader and needs no relocation:
  *
- *   ram:  0x80F00000 .. 0x83F00000  (LENGTH 0x3000000 = 48 MiB)
- *   heap: _heap_start (= _end, 16-aligned) .. 0x83A00000   (~14 MB at -O2)
- *   stack: boot/main stack grows down from _stack_top = 0x83F00000
+ *   loader: 0x80F00000 .. 0x81000000 (<= 1 MiB)
+ *   ram:    0x81000000 .. 0x84000000  (LENGTH 0x3000000 = 48 MiB)
+ *   heap:   _heap_start (= _end, 16-aligned) .. 0x83A00000
+ *   stack:  boot/main stack grows down from _stack_top = 0x83F00000
  *
  * Thread-local storage: .tdata holds the initialized TLS bytes (part of the
  * load image); .tbss is zero-fill and takes no file space.  GNU ld places the
@@ -22,14 +22,14 @@ ENTRY(_start)
 
 MEMORY
 {
-	ram (rwx)     : ORIGIN = 0x80F00000, LENGTH = 0x3000000
+	ram (rwx)     : ORIGIN = 0x81000000, LENGTH = 0x3000000
 }
 
 _stack_top = 0x83F00000;
 
 SECTIONS
 {
-	. = 0x80F00000;
+	. = 0x81000000;
 
 	.text.boot : AT(ADDR(.text.boot) - 0x80000000) {
 		KEEP(*(.text.boot))

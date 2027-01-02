@@ -152,14 +152,14 @@ is `CONFIG_SYS_BOOTM_LEN = 8 MiB`).  The firmware is therefore split in two:
 
 Boot flow:
 
-1. U-Boot copies the stage-1 uImage to `0x80F00000` and jumps there.
-   The payload starts with a 128-byte MIPS trampoline
-   (`rtos/tools/mk_stage1_image.py`) that copies the loader from
-   `0x80F00080` to `0x83800000` and jumps to it.
+1. U-Boot loads the stage-1 uImage payload at `0x80F00000` and jumps directly
+   to it (the loader is linked at `0x80F00000`, <= 1 MiB).
 2. The loader (`rtos/loader/stage1.c`) brings up the SFC NAND driver, mounts
    the HONTOHAS1 archive (assetfs), reads `/usr/resource/.boot/player.gz`
-   into `0x83000000`, inflates it with miniz `tinfl` to `0x80F00000`
-   (16.3 MB), flushes D/I caches over the range and jumps to the player.
+   into `0x83000000`, inflates it with miniz `tinfl` to the player link
+   address `0x81000000` (17 MB, no overlap with the loader), flushes the
+   whole 16 KiB XBurst D/I caches using the SDK `cache.h` sequence and jumps
+   to the player.
 3. The player's `main()` mounts the same archive at `/usr/resource` through
    the VFS asset hooks, so fonts/languages/themes load from NAND with no
    Linux rootfs (the archive can also coexist with a card at `/mnt/sd_0`).

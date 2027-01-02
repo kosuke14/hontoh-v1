@@ -22,7 +22,7 @@ the V1's 240×320 touchscreen.
 
 <p align="center">
   <a href="https://github.com/kosuke14/hontoh-v1/releases"><strong>Releases</strong></a> ·
-  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.1-hontoh"><strong>Download v1.upt</strong></a> ·
+  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.1.1-hontoh"><strong>Download v1.upt</strong></a> ·
   <a href="docs/HONTOH_KERNEL.md"><strong>Kernel</strong></a> ·
   <a href="docs/UI_DESIGN.md"><strong>UI design</strong></a> ·
   <a href="https://github.com/kosuke14/hontoh-v1/issues"><strong>Issues</strong></a>

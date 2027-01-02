@@ -17,7 +17,7 @@
 #include <string.h>
 #include <errno.h>
 
-#define PLAYER_ENTRY   0x80F00000u
+#define PLAYER_ENTRY   0x81000000u
 #define PLAYER_MAX     (48u * 1024u * 1024u)
 #define GZ_IN_BASE     0x83000000u
 #define GZ_IN_MAX      (8u * 1024u * 1024u)
@@ -61,18 +61,24 @@ static uint32_t rd32(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-/* Flush data cache and invalidate instruction cache over [start, start+len)
- * so freshly decompressed code at 0x80F00000 is coherent with the caches. */
-static void flush_icache_range(uint32_t start, uint32_t len)
+/* Flush the whole XBurst L1 caches using the exact sequence from the SDK's
+ * arch/mips/xburst/soc-x1600/include/soc/cache.h (__jz_flush_cache_all):
+ * 16 KiB I and D caches, 32-byte lines.  Index_Writeback_Inv_D writes the
+ * freshly inflated player out to DRAM; Index_Store_Tag_I invalidates the
+ * instruction cache so the jump fetches the new code from DRAM. */
+static void flush_caches_all(void)
 {
     uint32_t a;
 
-    for (a = start & ~31u; a < start + len; a += 32)
-        __asm__ volatile ("cache 0x15, 0(%0)" :: "r"(a)); /* Hit WB Inv D */
-    __asm__ volatile ("sync");
-    for (a = start & ~31u; a < start + len; a += 32)
-        __asm__ volatile ("cache 0x10, 0(%0)" :: "r"(a)); /* Hit Invalidate I */
-    __asm__ volatile ("sync" ::: "memory");
+    __asm__ volatile ("mtc0 $0, $28\n\t" ::: "memory");
+    for (a = 0x80000000u; a < 0x80000000u + 16384u; a += 32u)
+        __asm__ volatile (".set mips32\n\tcache 0x01, 0(%0)\n\t.set mips0"
+                          :: "r"(a));
+    for (a = 0x80000000u; a < 0x80000000u + 16384u; a += 32u)
+        __asm__ volatile (".set mips32\n\tcache 0x08, 0(%0)\n\t.set mips0"
+                          :: "r"(a));
+    __asm__ volatile ("sync\n\t"
+                      "lw $0, 0(%0)" :: "r"(0xa0000000u) : "memory");
 }
 
 void __assert_fail(const char *expr, const char *file, int line, const char *func)
@@ -176,7 +182,7 @@ int main(void)
         if (out != isize)
             fail("inflate failed", (uint32_t)out);
     }
-    flush_icache_range(PLAYER_ENTRY, (uint32_t)isize);
+    flush_caches_all();
     puts_raw("stage1: jumping to player\n");
     {
         void (*entry)(void) = (void (*)(void))(uintptr_t)PLAYER_ENTRY;

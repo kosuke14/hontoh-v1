@@ -15,8 +15,8 @@ RTOS_DIR=$(dirname -- "$SCRIPT_DIR")
 
 IN="${RTOS_PLAYER_BIN:-$RTOS_DIR/build-player/hontoh-player.bin}"
 OUT="${RTOS_PLAYER_UIMAGE:-$RTOS_DIR/build-player/hontoh-player.uImage}"
-LOAD=0x80F00000
-ENTRY=0x80F00000
+LOAD=0x81000000
+ENTRY=0x81000000
 NAME="Hontoh RTOS Player"
 MAX_SIZE="${RTOS_UIMAGE_MAX:-8388608}"
 

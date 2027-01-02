@@ -219,7 +219,7 @@ ER tron_kernel_init(void) {
 }
 
 bool tron_kernel_ready(void) { return g_ready; }
-const char *tron_kernel_version(void) { return "Hontoh 1.1 (µITRON 4.0 profile)"; }
+const char *tron_kernel_version(void) { return "Hontoh 1.1.1 (µITRON 4.0 profile)"; }
 
 /* ------------------------------------------------------------------ */
 /* Lock helpers                                                        */
