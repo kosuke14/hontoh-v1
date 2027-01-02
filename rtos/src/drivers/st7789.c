@@ -120,11 +120,11 @@ static const struct st7789_table_entry {
     { ST7789_T_CMD, 0xD6 }, { ST7789_T_PRM, 0xA1 }, /* panel-specific   */
 
     { ST7789_T_CMD, 0xE0 },                     /* gamma +              */
-    { ST7789_T_PRM, 0xF0 }, { ST7789_T_PRM, 0x06 }, { ST7789_T_PRM, 0x08 },
-    { ST7789_T_PRM, 0x09 }, { ST7789_T_PRM, 0x17 }, { ST7789_T_PRM, 0x37 },
-    { ST7789_T_PRM, 0x54 }, { ST7789_T_PRM, 0x4C }, { ST7789_T_PRM, 0x39 },
-    { ST7789_T_PRM, 0x14 }, { ST7789_T_PRM, 0x12 }, { ST7789_T_PRM, 0x2F },
-    { ST7789_T_PRM, 0x34 },
+    { ST7789_T_PRM, 0xF0 }, { ST7789_T_PRM, 0x06 }, { ST7789_T_PRM, 0x0E },
+    { ST7789_T_PRM, 0x08 }, { ST7789_T_PRM, 0x09 }, { ST7789_T_PRM, 0x17 },
+    { ST7789_T_PRM, 0x37 }, { ST7789_T_PRM, 0x54 }, { ST7789_T_PRM, 0x4C },
+    { ST7789_T_PRM, 0x39 }, { ST7789_T_PRM, 0x14 }, { ST7789_T_PRM, 0x12 },
+    { ST7789_T_PRM, 0x2F }, { ST7789_T_PRM, 0x34 },
 
     { ST7789_T_CMD, 0xE1 },                     /* gamma -              */
     { ST7789_T_PRM, 0xF0 }, { ST7789_T_PRM, 0x0F }, { ST7789_T_PRM, 0x14 },
@@ -231,15 +231,20 @@ int x1600_display_init(void)
 {
     int ret;
 
-    if (display_ready)
+    if (display_ready) {
+        /* Stage-1 already brought the panel up; re-assert the rails in
+         * case the PMIC was not answering that early (I2C/PMIC settling
+         * at cold boot).  Regulator writes are idempotent. */
+        panel_power_on();
         return 0;
+    }
 
     /* Panel rails and backlight come up first; failures are tolerated
      * until the power/backlight drivers are integrated (-1 ignored). */
     panel_power_on();
     (void)hontoh_backlight_init();
 
-    /* DPU smart-LCD engine: gates, ~30 MHz pixel clock, 8080 8-bit
+    /* DPU smart-LCD engine: gates, ~5 MHz pixel clock, 6800 8-bit
      * 565 mode, panel bus GPIOs (PA0-7 data, PA25 DC, PA26 WR, PA27 TE
      * as device function; PA24 RD, PB04 CS, PB05 RST as GPIOs). */
     ret = x1600_lcd_slcd_init();

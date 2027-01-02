@@ -54,13 +54,13 @@ those symbols (never committed; `make count` must show `rtos 39`, see the
 note below):
 
 - image then links clean on **`rtos/link.player.ld`** (added for the
-  player): `ELF32 MIPS EXEC`, entry `0x80f00000`; -O0 measures
+  player): `ELF32 MIPS EXEC`, entry `0x81000000`; -O0 measures
   text 15.79 MB + data 0.06 MB + bss 14.52 MB ≈ **30.4 MB**, -O2
-  **30.2 MB**. Region: `ram` 48 MiB (0x80F00000..0x83F00000) with a
-  link-time `ASSERT(_heap_start < _heap_end)`. Measured heap:
-  -O0 `_end`/`_heap_start` = 0x82BF3BD0 → **~14.05 MB**;
-  -O2 0x82BCB240 → **~14.2 MB**; `_heap_end` = 0x83A00000; boot stack
-  unchanged at `_stack_top` = 0x83F00000.
+  **30.2 MB**. Region: `ram` 48 MiB (0x81000000..0x84000000) with a
+  link-time `ASSERT(_heap_start < _heap_end)`. Current -O2 build:
+  `_end`/`_heap_start` = 0x82EE38B0 → **~16.1 MiB** heap to
+  `_heap_end` = 0x83F00000; boot stack grows down from `_stack_top` =
+  0x83FF0000 (top 1 MiB reserved for it).
 - TLS is now fully wired: `.tdata`/`.tbss` are placed by the script with
   `_tls_start`/`_tls_filesz` (4 B) /`_tls_memsz` (0x2AD4 ≈ 10.8 KB at
   -O0), and `tron_port_x1600.c` allocates a heap block per task (copy

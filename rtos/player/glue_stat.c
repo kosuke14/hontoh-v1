@@ -588,8 +588,12 @@ int posix_fadvise(int fd, off_t offset, off_t len, int advice)
 
 /* ---- process-level odds and ends ----------------------------------------------- */
 
+extern int hontoh_dev_dup2(int oldfd, int newfd) __attribute__((weak));
+
 int dup2(int oldfd, int newfd)
 {
+	if (hontoh_dev_dup2)
+		return hontoh_dev_dup2(oldfd, newfd);
 	/* No fd duplication in this VFS.  Callers (logging redirect, btlog)
 	 * treat failure as "leave the streams where they are". */
 	(void)oldfd; (void)newfd;

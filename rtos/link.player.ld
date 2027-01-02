@@ -6,8 +6,8 @@
  *
  *   loader: 0x80F00000 .. 0x81000000 (<= 1 MiB)
  *   ram:    0x81000000 .. 0x84000000  (LENGTH 0x3000000 = 48 MiB)
- *   heap:   _heap_start (= _end, 16-aligned) .. 0x83A00000
- *   stack:  boot/main stack grows down from _stack_top = 0x83F00000
+ *   heap:   _heap_start (= _end, 16-aligned) .. 0x83F00000
+ *   stack:  boot/main stack grows down from _stack_top = 0x83FF0000
  *
  * Thread-local storage: .tdata holds the initialized TLS bytes (part of the
  * load image); .tbss is zero-fill and takes no file space.  GNU ld places the
@@ -25,7 +25,7 @@ MEMORY
 	ram (rwx)     : ORIGIN = 0x81000000, LENGTH = 0x3000000
 }
 
-_stack_top = 0x83F00000;
+_stack_top = 0x83FF0000;
 
 SECTIONS
 {
@@ -102,11 +102,12 @@ SECTIONS
 	end = _end;
 
 	/* Dynamic heap for the freestanding runtime: starts right after the
-	 * image (.bss included) and grows up to 0x83A00000, leaving 5 MiB
-	 * below _stack_top (0x83F00000) for the boot/main stack.  Task stacks
-	 * and per-task TLS blocks are malloc'd from here by the port. */
+	 * image (.bss included) and grows up to 0x83F00000, leaving the top
+	 * 1 MiB of RAM below _stack_top (0x83FF0000) for the main stack.
+	 * Task stacks and per-task TLS blocks are malloc'd from here by the
+	 * port. */
 	_heap_start = ALIGN(_end, 16);
-	_heap_end = 0x83A00000;
+	_heap_end = 0x83F00000;
 	ASSERT(_heap_start < _heap_end,
 	       "player image does not fit: _heap_start >= _heap_end (image > ~43 MB)")
 

@@ -16,6 +16,7 @@
  *   /dev/input/event0       keys "md-gpio-keys"   (KEY_POWER, KEY_PREVIOUS)
  *   /dev/input/event1       touch "cst8xx"        (x1600_touch_poll)
  *   /dev/input/event2       keys "jz adc keyboard" (transport + volume keys)
+ *   /dev/input/event3       keys "earpods_adc"     (wired remote, ADC)
  *   /dev/null, /dev/zero, /dev/urandom, /dev/random
  *   /dev/console, /dev/tty, /dev/tty0 and descriptors 0/1/2: UART console
  *   /dev/watchdog           API-only (no WDT driver on this platform yet)
@@ -102,6 +103,7 @@
 #include "hontoh/sd.h"
 #include "hontoh/i2c.h"
 #include "hontoh/rtc.h"
+#include "hontoh/sound_switch.h"
 
 /* Provided by rtos/src/drivers/cst8xx.c (panel touch power, unused here:
  * see the blank note below). */
@@ -171,6 +173,7 @@ static long g_brightness_raw = 101;	/* last value written to the node      */
 static long g_fb_blank;			/* last value of .../fb0/blank         */
 static char g_power_state[16] = "on";	/* /sys/power/state                    */
 static long g_led_pattern;		/* last pattern written to led_pattern */
+static int g_earpods_enabled;		/* earpods_adc_sw: remote controls on */
 /* PR_SET_NAME target, read back by /proc/self/comm (glue_platform.c). */
 char g_comm[17] = "hontoh_player";
 static int g_bl_ready, g_led_ready, g_disp_ready, g_i2c_ready;
@@ -729,6 +732,30 @@ static char *gen_soc_valid(char *buf, size_t cap)
 	return buf;
 }
 
+static char *gen_headset_state(char *buf, size_t cap)
+{
+	int hp = 0, lo = 0;
+
+	if (x1600_sound_detect(&hp, &lo) != 0)
+		return NULL;
+	/* V1 switch encoding: 1 while both sockets are empty, 0 when plugged
+	 * (see alsa-controls.c headphone_jack_state_raw / sysinfo model). */
+	snprintf(buf, cap, "%d\n", hp);
+	return buf;
+}
+
+static char *gen_earpods_sw(char *buf, size_t cap)
+{
+	snprintf(buf, cap, "%d\n", g_earpods_enabled);
+	return buf;
+}
+
+static int apply_earpods_sw(const char *data, size_t len)
+{
+	g_earpods_enabled = (len >= 2 && data[0] == 'o' && data[1] == 'n');
+	return 0;
+}
+
 /* ---- node table (paths exact after light normalization) ------------------- */
 
 static const struct dev_node g_nodes[] = {
@@ -737,6 +764,7 @@ static const struct dev_node g_nodes[] = {
 	{ "/dev/input/event0", K_INPUT, 0, NULL, NULL, NULL, 0, DEVNUM(13, 64) },
 	{ "/dev/input/event1", K_INPUT, 0, NULL, NULL, NULL, 1, DEVNUM(13, 65) },
 	{ "/dev/input/event2", K_INPUT, 0, NULL, NULL, NULL, 2, DEVNUM(13, 66) },
+	{ "/dev/input/event3", K_INPUT, 0, NULL, NULL, NULL, 3, DEVNUM(13, 67) },
 	{ "/dev/console", K_CONSOLE, 1, NULL, NULL, NULL, 0, DEVNUM(4, 64) },
 	{ "/dev/tty", K_CONSOLE, 1, NULL, NULL, NULL, 0, DEVNUM(4, 0) },
 	{ "/dev/tty0", K_CONSOLE, 1, NULL, NULL, NULL, 0, DEVNUM(4, 0) },
@@ -791,6 +819,11 @@ static const struct dev_node g_nodes[] = {
 	{ "/sys/class/power_supply/mp2731-charger/step_charging_enabled", K_TEXT, 1,
 	  "1\n", NULL, apply_ignore, 0, 0 },
 
+	{ "/sys/class/switch/headset/state", K_TEXT, 0, NULL,
+	  gen_headset_state, NULL, 0, 0 },
+	{ "/sys/devices/platform/earpods_adc/earpods_adc/earpods_adc_sw", K_TEXT, 1,
+	  NULL, gen_earpods_sw, apply_earpods_sw, 0, 0 },
+
 	{ "/sys/class/leds/sgm31324-leds/led_pattern", K_TEXT, 1, NULL,
 	  gen_led_pattern, apply_led_pattern, 0, 0 },
 	{ "/sys/class/leds/red/trigger", K_TEXT, 1, "none\n", NULL, apply_ignore, 0, 0 },
@@ -835,15 +868,21 @@ static const struct dev_node g_nodes[] = {
 static const char *const g_dir_children[] = {
 	"/dev", "console\0tty\0tty0\0fb0\0null\0zero\0urandom\0random\0"
 		"watchdog\0i2c-0\0mmcblk0\0mmcblk0p1\0input",
-	"/dev/input", "event0\0event1\0event2",
+	"/dev/input", "event0\0event1\0event2\0event3",
 	"/proc", "meminfo\0uptime\0cpuinfo\0stat\0buddyinfo\0mounts\0self\0sys",
 	"/proc/self", "status\0maps\0cmdline\0comm\0oom_score_adj\0task",
 	"/proc/self/task/#", "comm\0stat\0wchan",
 	"/proc/sys", "kernel\0vm",
 	"/proc/sys/kernel", "panic_on_oops\0panic\0sched_rt_period_us\0sched_rt_runtime_us",
 	"/proc/sys/vm", "drop_caches",
-	"/sys", "class\0module\0power",
-	"/sys/class", "backlight\0graphics\0leds\0power_supply",
+	"/sys", "class\0module\0power\0devices",
+	"/sys/devices", "platform",
+	"/sys/devices/platform", "earpods_adc",
+	"/sys/devices/platform/earpods_adc", "earpods_adc",
+	"/sys/devices/platform/earpods_adc/earpods_adc", "earpods_adc_sw",
+	"/sys/class", "backlight\0graphics\0leds\0power_supply\0switch",
+	"/sys/class/switch", "headset",
+	"/sys/class/switch/headset", "state",
 	"/sys/class/backlight", "backlight_pwm0",
 	"/sys/class/backlight/backlight_pwm0", "brightness\0max_brightness",
 	"/sys/class/graphics", "fb0",
@@ -958,6 +997,9 @@ struct dev_dir {
 static struct dev_fd g_devfd[DEV_FD_MAX];
 static struct dev_dir g_devdir[DEV_DIR_MAX];
 
+/* dup2() target for fds 0/1/2 (see hontoh_dev_dup2); -1 = console. */
+static int g_redirect[3] = {-1, -1, -1};
+
 /* fb dirty-region tracking (pwrite path; direct memory writes bypass it) */
 static struct { int x1, y1, x2, y2; int empty; } g_fb_dirty = { 0, 0, -1, -1, 1 };
 
@@ -1031,12 +1073,12 @@ struct input_state {
 	uint8_t keys_ready;
 };
 
-static struct input_state g_indev[3];
+static struct input_state g_indev[4];
 static int g_touch_inited;
 
 static int key_dev_index(const struct dev_node *n)
 {
-	return n->aux;			/* 0 = event0, 1 = event1, 2 = event2 */
+	return n->aux;			/* 0 = event0, 1 = touch, 2 = event2, 3 = earpods */
 }
 
 static int key_in_mask(int dev, uint16_t code)
@@ -1045,6 +1087,9 @@ static int key_in_mask(int dev, uint16_t code)
 		return 0;		/* touch delivers its own frames */
 	if (dev == 0)
 		return code == KEY_POWER || code == KEY_PREVIOUS;
+	if (dev == 3)
+		return code == KEY_PLAYPAUSE || code == KEY_VOLUMEUP ||
+		       code == KEY_VOLUMEDOWN;
 	return code == KEY_PLAYPAUSE || code == KEY_NEXTSONG ||
 	       code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN;
 }
@@ -1073,6 +1118,56 @@ static int ev_pop(struct input_state *s, struct ev_item *out)
 	return 1;
 }
 
+static void key_state_push(struct input_state *s, uint32_t code, int pressed)
+{
+	int bit = (int)(code & 0x3f);
+
+	if (pressed)
+		s->keys[bit / 32] |= 1u << (bit % 32);
+	else
+		s->keys[bit / 32] &= ~(1u << (bit % 32));
+	s->keys_ready = 1;
+	ev_push(s, EV_KEY, (uint16_t)code, pressed ? 1 : 0);
+}
+
+/* Wired-remote buttons (Apple EarPods style) are on the headset ADC and
+ * delivered through a dedicated "earpods_adc" event node (event3), the
+ * name the stock sa_earpods_adc module registers, once the user turns
+ * inline controls on. */
+static void input_feed_earpods(void)
+{
+	static uint32_t last_code;
+	static uint64_t next_us;
+	uint64_t now;
+	int k, hp = 0, lo = 0;
+	uint32_t code = 0;
+
+	if (!g_earpods_enabled)
+		return;
+	now = x1600_ost_now_us();
+	if (now < next_us)
+		return;
+	next_us = now + 20000u;
+	if (x1600_sound_detect(&hp, &lo) != 0)
+		return;
+	k = x1600_sound_earpods_key();
+	if (k == -2)
+		return;		/* ADC busy with another channel: retry */
+	if (k == 0)
+		code = KEY_PLAYPAUSE;
+	else if (k == 1)
+		code = KEY_VOLUMEUP;
+	else if (k == 2)
+		code = KEY_VOLUMEDOWN;
+	if (code == last_code)
+		return;
+	if (last_code)
+		key_state_push(&g_indev[3], last_code, 0);
+	if (code)
+		key_state_push(&g_indev[3], code, 1);
+	last_code = code;
+}
+
 /* One hardware poll, fan-out to the two key nodes and the touch node. */
 static void input_feed_keys(void)
 {
@@ -1083,15 +1178,10 @@ static void input_feed_keys(void)
 	if (x1600_key_poll(&code, &pressed) == 1 && code != 0) {
 		struct input_state *s = (code == KEY_POWER || code == KEY_PREVIOUS)
 					? s0 : s2;
-		int bit = (int)(code & 0x3f);
 
-		if (pressed)
-			s->keys[bit / 32] |= 1u << (bit % 32);
-		else
-			s->keys[bit / 32] &= ~(1u << (bit % 32));
-		s->keys_ready = 1;
-		ev_push(s, EV_KEY, (uint16_t)code, pressed ? 1 : 0);
+		key_state_push(s, code, pressed);
 	}
+	input_feed_earpods();
 }
 
 static void input_feed_touch(void)
@@ -1454,11 +1544,13 @@ static int ioctl_input(const struct dev_node *node, unsigned long req, void *arg
 	}
 	case 0x06:		/* EVIOCGNAME(len) */
 		put_name(arg, size, node->aux == 1 ? "cst8xx" :
-			 node->aux == 0 ? "md-gpio-keys" : "jz adc keyboard");
+			 node->aux == 0 ? "md-gpio-keys" :
+			 node->aux == 3 ? "earpods_adc" : "jz adc keyboard");
 		return 0;
 	case 0x07:		/* EVIOCGPHYS(len) */
 		put_name(arg, size, dev == 1 ? "i2c-1/child" :
-			  dev == 0 ? "gpio-keys" : "sadc0");
+			  dev == 0 ? "gpio-keys" :
+			  dev == 3 ? "sadc2" : "sadc0");
 		return 0;
 	case 0x09: {		/* EVIOCGPROP(len) */
 		memset(arg, 0, size);
@@ -1531,9 +1623,16 @@ static int ioctl_input(const struct dev_node *node, unsigned long req, void *arg
 						KEY_PLAYPAUSE, KEY_NEXTSONG,
 						KEY_VOLUMEUP, KEY_VOLUMEDOWN
 					};
-					const uint16_t *keys = dev == 0 ? keys0 : keys2;
+					static const uint16_t keys3[] = {
+						KEY_PLAYPAUSE, KEY_VOLUMEUP,
+						KEY_VOLUMEDOWN
+					};
+					const uint16_t *keys = dev == 0 ? keys0 :
+						dev == 3 ? keys3 : keys2;
 					size_t n = dev == 0 ?
 						sizeof(keys0) / sizeof(keys0[0]) :
+						dev == 3 ?
+						sizeof(keys3) / sizeof(keys3[0]) :
 						sizeof(keys2) / sizeof(keys2[0]);
 
 					for (i = 0; i < (int)n; i++)
@@ -2383,6 +2482,12 @@ int hontoh_dev_open(const char *path, int flags, int mode, int *out_fd)
 			*out_fd = -1;
 			return 1;
 		}
+		if (x1600_sd_card_present(0) == 0) {
+			g_devfd[fd - DEV_FD_BASE].used = 0;
+			errno = ENOENT;	/* no card inserted */
+			*out_fd = -1;
+			return 1;
+		}
 		d->readable = 1;
 		break;
 	case K_I2C:
@@ -2480,6 +2585,13 @@ int hontoh_dev_write(int fd, const void *buf, size_t count, ssize_t *out)
 			return 1;
 		}
 	}
+	/* stdout/stderr may have been redirected by dup2(fd, 1|2). */
+	if (fd >= 0 && fd < 3 && g_redirect[fd] >= 0) {
+		ssize_t r = write(g_redirect[fd], buf, count);
+
+		*out = r;
+		return 1;
+	}
 	d = dev_fd_of(fd);
 
 	if (!d) {
@@ -2491,6 +2603,28 @@ int hontoh_dev_write(int fd, const void *buf, size_t count, ssize_t *out)
 	}
 	*out = dev_write_inner(fd, buf, count);
 	return 1;
+}
+
+/* dup2() support for the standard descriptors: logging redirects stdout and
+ * stderr onto a log file by dup2(file_fd, 1/2).  Only newfd 0..2 and an
+ * existing oldfd are supported; the target stays owned by its original fd
+ * (the caller replaces the redirect before closing it, as logging.c does). */
+int hontoh_dev_dup2(int oldfd, int newfd)
+{
+	struct stat st;
+
+	if (newfd < 0 || newfd > 2) {
+		errno = ENOSYS;
+		return -1;
+	}
+	if (oldfd == newfd)
+		return newfd;
+	if (oldfd < 0 || fstat(oldfd, &st) != 0) {
+		errno = EBADF;
+		return -1;
+	}
+	g_redirect[newfd] = oldfd;
+	return newfd;
 }
 
 int hontoh_dev_lseek(int fd, off_t offset, int whence, off_t *out)
@@ -2621,6 +2755,85 @@ int hontoh_dev_fstat(int fd, struct stat *st)
 			st->st_mode = S_IFCHR | (d->writable ? 0666 : 0444);
 			break;
 		}
+	}
+	return 1;
+}
+
+int hontoh_dev_stat(const char *path, struct stat *st)
+{
+	char norm[96];
+	char canon[96];
+	const struct dev_node *n;
+
+	if (!path || path[0] != '/' || !st)
+		return 0;
+	dev_norm(norm, sizeof(norm), path);
+	dev_canonicalize(canon, sizeof(canon), norm);
+
+	memset(st, 0, sizeof(*st));
+	st->st_blksize = 512;
+	st->st_uid = 0;
+	st->st_gid = 0;
+	if (dev_is_dir_path(canon)) {
+		st->st_mode = S_IFDIR | 0755;
+		st->st_nlink = 2;
+		return 1;
+	}
+	if (strncmp(canon, "/dev/ttyS", 9) == 0)
+		return 0;
+	n = dev_find(canon, NULL);
+	if (!n)
+		return 0;
+	st->st_nlink = 1;
+	st->st_rdev = n->rdev;
+	switch (n->kind) {
+	case K_FB:
+		st->st_mode = S_IFCHR | 0600;
+		st->st_size = DEV_FB_PAGES_BYTES;
+		break;
+	case K_MMC: {
+		struct hontoh_sdcard_info info;
+
+		if (x1600_sd_card_present(0) == 0)
+			return 0;	/* node exists only while a card is in the slot */
+		st->st_mode = S_IFBLK | 0440;
+		if (x1600_sd_get_info(0, &info) == 0 && info.present)
+			st->st_size = (off_t)info.capacity_blocks * 512;
+		break;
+	}
+	case K_TEXT:
+		st->st_mode = S_IFREG | (n->writable ? 0644 : 0444);
+		st->st_size = 0;
+		break;
+	default:
+		st->st_mode = S_IFCHR | (n->writable ? 0666 : 0444);
+		break;
+	}
+	return 1;
+}
+
+int hontoh_dev_access(const char *path, int amode)
+{
+	char norm[96];
+	char canon[96];
+	const struct dev_node *n;
+
+	if (!path || path[0] != '/')
+		return 0;
+	dev_norm(norm, sizeof(norm), path);
+	dev_canonicalize(canon, sizeof(canon), norm);
+	if (dev_is_dir_path(canon))
+		return 1;
+	if (strncmp(canon, "/dev/ttyS", 9) == 0)
+		return 0;
+	n = dev_find(canon, NULL);
+	if (!n)
+		return 0;
+	if (n->kind == K_MMC && x1600_sd_card_present(0) == 0)
+		return 0;
+	if ((amode & W_OK) && !n->writable) {
+		errno = EACCES;
+		return -1;
 	}
 	return 1;
 }

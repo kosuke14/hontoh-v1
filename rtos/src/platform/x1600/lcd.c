@@ -62,14 +62,16 @@
 #define SLCD_REG_FLAG_CMD       0x80000000u /* command   (DC low)       */
 #define SLCD_REG_CONTENT_MSK    0x00FFFFFFu
 
-/* DC_SLCD_CFG bits (fb_stage dpu_reg.h).  The production driver only
- * programs WR polarity (bit8) for this panel; DBI type (8080), colour
- * format (565) and CS-by-GPIO are the silicon reset defaults, and
- * RDY/TE waits are off. */
+/* DC_SLCD_CFG bits (fb_stage dpu_reg.h).  soc_fb.ko writes
+ * 0x00800140 for this panel: DC_DBI_TYPE=001 (6800, bits[25:23]),
+ * WR sample on posedge (bit8), TE polarity (bit6), 8-bit widths, CS by
+ * GPIO (0x10000 stays 0), RDY/TE waits off. */
 #define SLCD_CFG_CWIDTH_MSK     0x00000007u /* command width (0 = 8b)   */
 #define SLCD_CFG_DWIDTH_MSK     0x00000038u /* data width    (0 = 8b)   */
+#define SLCD_CFG_TE_DP          0x00000040u /* TE sample polarity       */
 #define SLCD_CFG_WR_DP          0x00000100u /* WR sample on posedge     */
 #define SLCD_CFG_CS_EN          0x00010000u /* 1 = DPU drives CS (off)  */
+#define SLCD_CFG_DBI_6800       0x00800000u /* DC_DBI_TYPE = 001        */
 #define SLCD_CFG_FMT_EN         0x04000000u /* content = pixel (convert)*/
 
 /* DC_DISP_COM: bit4 = interface enable/clk gate (toggled by soc_fb.ko
@@ -98,8 +100,12 @@
 
 #define X1600_GATE_LCD          23u   /* CLKGR0 bit 23 (clk-x1600.c)   */
 
-#define LCD_PIXCLK_TARGET_HZ    30000000u  /* stock mode pixclock      */
-#define LCD_PIXCLK_MIN_HZ        8000000u  /* safe ST7789 WR rate      */
+/* Stock soc_fb.ko wants xres*yres*3 = 230400 Hz for the panel clock;
+ * from MPLL the 8-bit divider clamps to parent/256, about 5 MHz.  Run
+ * near 5 MHz so the 8080 WR strobe keeps the same wide margin as stock
+ * (at 30 MHz it sits on the ST7789V 66 ns write-cycle limit). */
+#define LCD_PIXCLK_TARGET_HZ     5000000u
+#define LCD_PIXCLK_MIN_HZ        1000000u  /* sanity floor for the PLL */
 
 /* ---- Panel power/control GPIOs (stock lcd_st7789_8080_8bit.sh) ----- */
 
@@ -167,7 +173,7 @@ static uint32_t lcd_mpll_hz(void)
     return (X1600_EXTAL_HZ / (od1 * od0) / n) * m;
 }
 
-/* Program mux_lcd = MPLL and div_lcd for ~30 MHz via the CGU CE
+/* Program mux_lcd = MPLL and div_lcd for ~5 MHz via the CGU CE
  * protocol (clk-div.c cgu_divider_enable: set CE, clear stop, wait
  * busy, clear CE).  Returns 0, or -1 on a busy timeout. */
 static int lcd_pixclk_init(void)
@@ -263,9 +269,9 @@ int x1600_lcd_slcd_wait_idle(uint32_t timeout_us)
 }
 
 /* Bring the DPU up in smart-LCD (8080, 8-bit, RGB565) mode.  Register
- * values follow soc_fb.ko's enable path: only WR polarity is set in
- * SLCD_CFG (DBI type 8080 and 565 format are reset defaults; CS stays
- * GPIO-driven), WR_DUTY/TIMING/SLOW_TIME = 0, frame size 240x320. */
+ * values follow soc_fb.ko's enable path: SLCD_CFG = 0x00800140 (DBI
+ * type 6800, TE/WR polarity, 8-bit, CS GPIO-driven), WR_DUTY/TIMING/
+ * SLOW_TIME = 0, frame size 240x320. */
 int x1600_lcd_slcd_init(void)
 {
     int ret;
@@ -285,11 +291,13 @@ int x1600_lcd_slcd_init(void)
     /* Select the SLCD interface and enable it. */
     dpu_wr(DPU_DC_DISP_COM, DPU_DISP_IF_EN | DPU_DISP_IF_SEL_SLCD);
 
-    /* Smart-LCD engine: 8-bit command/data width, 8080 type B, 565
-     * pixel format, WR sampled on rising edge, CS by GPIO, no TE/RDY
-     * waits.  WR_DUTY/TIMING = 0 gives minimum-width WR strobes, as
-     * programmed by the production driver. */
-    dpu_wr(DPU_DC_SLCD_CFG, SLCD_CFG_WR_DP);
+    /* Smart-LCD engine: 8-bit command/data width, 6800-type DBI bus
+     * (DBI_TYPE=001 as soc_fb.ko programs), 565 pixel format, WR
+     * sampled on rising edge, TE polarity matching stock, CS by GPIO,
+     * no TE/RDY waits.  WR_DUTY/TIMING = 0 gives minimum-width WR
+     * strobes, as programmed by the production driver. */
+    dpu_wr(DPU_DC_SLCD_CFG,
+           SLCD_CFG_DBI_6800 | SLCD_CFG_WR_DP | SLCD_CFG_TE_DP);
     dpu_wr(DPU_DC_SLCD_WR_DUTY, 0u);
     dpu_wr(DPU_DC_SLCD_TIMING, 0u);
     dpu_wr(DPU_DC_SLCD_SLOW_TIME, 0u);
@@ -305,7 +313,7 @@ int x1600_lcd_slcd_send_cmd(uint8_t cmd)
         return -1;
 
     dpu_wr(DPU_DC_SLCD_CFG,
-           (dpu_rd(DPU_DC_SLCD_CFG) & ~SLCD_CFG_FMT_EN) | SLCD_CFG_WR_DP);
+           dpu_rd(DPU_DC_SLCD_CFG) & ~SLCD_CFG_FMT_EN);
     dpu_wr(DPU_DC_SLCD_REG_IF,
            SLCD_REG_FLAG_CMD | ((uint32_t)cmd & SLCD_REG_CONTENT_MSK));
     return 0;
@@ -318,7 +326,7 @@ int x1600_lcd_slcd_send_prm(uint8_t prm)
         return -1;
 
     dpu_wr(DPU_DC_SLCD_CFG,
-           (dpu_rd(DPU_DC_SLCD_CFG) & ~SLCD_CFG_FMT_EN) | SLCD_CFG_WR_DP);
+           dpu_rd(DPU_DC_SLCD_CFG) & ~SLCD_CFG_FMT_EN);
     dpu_wr(DPU_DC_SLCD_REG_IF,
            SLCD_REG_FLAG_PRM | ((uint32_t)prm & SLCD_REG_CONTENT_MSK));
     return 0;
@@ -357,5 +365,5 @@ void x1600_lcd_slcd_data_end(void)
 {
     (void)x1600_lcd_slcd_wait_idle(100000u);
     dpu_wr(DPU_DC_SLCD_CFG,
-           (dpu_rd(DPU_DC_SLCD_CFG) & ~SLCD_CFG_FMT_EN) | SLCD_CFG_WR_DP);
+           dpu_rd(DPU_DC_SLCD_CFG) & ~SLCD_CFG_FMT_EN);
 }

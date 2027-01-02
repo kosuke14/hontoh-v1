@@ -14,6 +14,17 @@ TempoTec V1 cloner package). In particular:
   (skipping bad blocks), not `0x900000`.
 - Rootfs archive must fit the 24 MiB rootfs2 slot (`<= 0x1800000`).
 - V1 console UART is UART2 PB0/PB1 at **3,000,000 baud** 8N1.
+- V1 display: ST7789V on the DPU smart-LCD bus; `SLCD_CFG = 0x00800140`
+  (DBI type 001, WR_DP, TE_DP), stock panel pixel clock ~5 MHz from MPLL.
+  Stage-1/panel rails come from AXP2101 bldo1/bldo2.
+- AXP2101 CV table: 0=4.10, 1=4.15, 2=4.20, 3=4.35, 4=4.40, 5=4.50 V
+  (stock 4400 mV selects 4); stock charge current 480 mA, precharge
+  50 mA, termination 100 mA. Power-off is COMM_CFG bit 0.
+- V1 headset switch node reads **1 with sockets empty, 0 plugged**
+  (player `headset_switch_idle_one`), SADC ch1; wired remote buttons are
+  on SADC ch2 with `earpods_adc` input device and aldo4 mic bias.
+- On-device OTA: write `ota:kernel2` to the `ota` partition
+  (`0x4f80000`, mtd5) and reboot to enter stock Recovery (kernel2/rootfs2).
 
 Keep this file and `rtos/docs/V1_BOOT_SPEC.md` in sync with new verified
 hardware/boot facts.

@@ -1063,12 +1063,6 @@ int hontoh_assetfs_read(int fd, void *buf, size_t count, ssize_t *out)
 	}
 
 	e = &g_as.entries[f->entry];
-	if (e->type == ASSET_TYPE_FILE_ZLIB && f->zbuf != NULL) {
-		memcpy(p, f->zbuf + f->pos, count);
-		f->pos += count;
-		*out = (ssize_t)count;
-		return 1;
-	}
 	if (f->pos >= e->size) {
 		*out = 0;	/* EOF */
 		return 1;
@@ -1076,6 +1070,13 @@ int hontoh_assetfs_read(int fd, void *buf, size_t count, ssize_t *out)
 	avail = e->size - f->pos;
 	if (count > avail)
 		count = avail;
+
+	if (e->type == ASSET_TYPE_FILE_ZLIB && f->zbuf != NULL) {
+		memcpy(p, f->zbuf + f->pos, count);
+		f->pos += count;
+		*out = (ssize_t)count;
+		return 1;
+	}
 
 	if (asset_read_logical(e->offset + f->pos, p, count) != 0) {
 		errno = EIO;

@@ -21,7 +21,7 @@
 #include "hontoh/fs.h"
 
 #define VFS_FILE_MAGIC 0x46535444u /* "FSTD" */
-#define VFS_STDIO_SLOTS 8
+#define VFS_STDIO_SLOTS 64
 
 struct vfs_FILE {
 	uint32_t magic;

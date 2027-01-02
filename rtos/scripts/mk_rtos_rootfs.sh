@@ -16,7 +16,8 @@ RTOS_DIR=$(dirname -- "$SCRIPT_DIR")
 REPO_DIR=$(dirname -- "$RTOS_DIR")
 
 PLAYER_BIN="${RTOS_PLAYER_BIN:-$RTOS_DIR/build-player/hontoh-player.bin}"
-ASSET_SRC="${RTOS_ASSET_SRC:-$REPO_DIR/sonix-packer/assets/V1/usr/resource/sonix}"
+RESOURCE_DIR="${RTOS_RESOURCE_DIR:-$REPO_DIR/sonix-packer/assets/V1/usr/resource}"
+ASSET_SRC="${RTOS_ASSET_SRC:-$RESOURCE_DIR/sonix}"
 OUT="${RTOS_ROOTFS_OUT:-$RTOS_DIR/build-player/rootfs.img}"
 MAX_SIZE="${RTOS_ROOTFS_MAX:-25165824}"   # 24 MiB rootfs2 (A/B) slot
 
@@ -37,6 +38,17 @@ ln -s "$ASSET_SRC" "$STAGE/sonix"
 # mk_asset_image walks real directories (not symlinks), so copy the tree.
 rm -f "$STAGE/sonix"
 cp -a "$ASSET_SRC" "$STAGE/sonix"
+
+# Other top-level resource files (e.g. bt_name) sit beside sonix/ under
+# /usr/resource and are read by the player through the same archive prefix.
+if [ -d "$RESOURCE_DIR" ]; then
+	for f in "$RESOURCE_DIR"/*; do
+		[ -e "$f" ] || continue
+		base=$(basename "$f")
+		[ "$base" = "sonix" ] && continue
+		cp -a "$f" "$STAGE/$base"
+	done
+fi
 
 # Verify compressed payload fits the stage-1 8 MiB input window.
 GZ_SIZE=$(wc -c < "$STAGE/.boot/player.gz")

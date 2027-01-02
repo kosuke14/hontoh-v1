@@ -6,7 +6,8 @@
  *
  *   python3 tools/mk_asset_image.py --selftest
  *   cc -O2 -Wall -Wextra -I include -o /tmp/assetfs_host_test \
- *      tests/assetfs_host_test.c src/fs/assetfs.c
+ *      tests/assetfs_host_test.c src/fs/assetfs.c \
+ *      ../sonix-player/src/system/image/tinfl.c
  *   /tmp/assetfs_host_test
  *
  * The test packs a small tree with the Python tool, emulates the
@@ -247,7 +248,8 @@ int main(void)
 	snprintf(cmd, sizeof(cmd),
 		 "python3 tools/mk_asset_image.py --root "
 		 "/tmp/hontoh-assetfs-test/root --prefix /usr/resource "
-		 "--out /tmp/hontoh-assetfs-test/assets.img >/dev/null");
+		 "--out /tmp/hontoh-assetfs-test/assets.img "
+		 "--compress-max-size 1024 >/dev/null");
 	if (system(cmd) != 0) {
 		fprintf(stderr, "mk_asset_image failed (run from rtos/)\n");
 		return 2;
@@ -308,10 +310,16 @@ int main(void)
 	fd = open("/usr/resource/sonix/fonts/Neon.ttf", O_RDONLY);
 	check("open", fd >= 0);
 	check("fd in asset range", fd >= HONTOH_ASSET_FD_BASE);
-	check("read_all",
-	      read_all(fd, NEON_LEN, buf) == 0 &&
+	memset(buf, 0, sizeof(buf));
+	check("compressed read clamps to EOF",
+	      read(fd, buf, 64) == (ssize_t)NEON_LEN &&
 	      memcmp(buf, NEON_PAYLOAD, NEON_LEN) == 0);
 	check("read at EOF", read(fd, buf, 1) == 0);
+	check("seek back + read_all",
+	      lseek(fd, 0, SEEK_SET) == 0 &&
+	      read_all(fd, NEON_LEN, buf) == 0 &&
+	      memcmp(buf, NEON_PAYLOAD, NEON_LEN) == 0);
+	check("read at EOF after read_all", read(fd, buf, 1) == 0);
 	check("lseek SEEK_SET + read",
 	      lseek(fd, 5, SEEK_SET) == 5 && read(fd, buf, 4) == 4 &&
 	      memcmp(buf, "FONT", 4) == 0);

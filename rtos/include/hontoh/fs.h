@@ -102,6 +102,11 @@ void hontoh_fs_set_data_root(const char *path);
 /* 1 when a volume is currently mounted by hontoh_fs_init(), else 0. */
 int hontoh_fs_is_mounted(void);
 
+/* Tear the FatFs mount down and close every VFS file/directory handle.
+ * Used when the card is removed or force-unmounted; the asset archive
+ * stays mounted.  Safe when nothing is mounted. */
+int hontoh_fs_unmount(void);
+
 /*
  * Copy the currently active data root (VFS path) into buf.  Returns buf or
  * NULL when buf is too small.

@@ -75,6 +75,9 @@ extern int hontoh_dev_lseek(int fd, off_t offset, int whence, off_t *out)
 	__attribute__((weak));
 extern int hontoh_dev_fsync(int fd, int *rc) __attribute__((weak));
 extern int hontoh_dev_fstat(int fd, struct stat *st) __attribute__((weak));
+extern int hontoh_dev_stat(const char *path, struct stat *st) __attribute__((weak));
+extern int hontoh_dev_access(const char *path, int amode)
+	__attribute__((weak));
 extern int hontoh_dev_opendir(const char *path, void **out) __attribute__((weak));
 extern int hontoh_dev_readdir(void *dir, struct dirent **out) __attribute__((weak));
 extern int hontoh_dev_closedir(void *dir, int *rc) __attribute__((weak));
@@ -152,6 +155,14 @@ static uint32_t g_ino_ctr;	/* synthetic inode counter for readdir()     */
 
 static FATFS g_fatfs_tf;	/* logical drive "0:" = X1600_SD_TF          */
 static int g_mounted;		/* 1 after a successful hontoh_fs_init()     */
+static int g_mounted_stale;	/* card vanished since the last mount       */
+
+extern int x1600_sd_card_present(int slot) __attribute__((weak));
+
+static int vfs_card_present(void)
+{
+	return !x1600_sd_card_present || x1600_sd_card_present(0);
+}
 
 /* Writable data root as a VFS path; "/usr/data" and "/data" map here. */
 static char g_data_root[HONTOH_FS_MAX_PATH] = HONTOH_FS_DATA_DEFAULT;
@@ -542,14 +553,36 @@ static void vfs_assetfs_try_mount(void)
 int hontoh_fs_init(void)
 {
 	FRESULT res;
+	int i;
 
 	vfs_lock();
 
 	if (g_mounted) {
-		vfs_ensure_data_root();
-		vfs_unlock();
-		vfs_assetfs_try_mount();
-		return 0;
+		if (!g_mounted_stale && vfs_card_present()) {
+			vfs_ensure_data_root();
+			vfs_unlock();
+			vfs_assetfs_try_mount();
+			return 0;
+		}
+		/* The card vanished under the old mount (or was reinserted
+		 * after it): drop every handle and release FatFs before
+		 * probing again. */
+		for (i = 0; i < HONTOH_FS_MAX_FD; i++) {
+			if (g_files[i].used) {
+				if (!g_files[i].is_dir)
+					(void)f_close(&g_files[i].fil);
+				g_files[i].used = 0;
+			}
+		}
+		for (i = 0; i < 16; i++) {
+			if (g_dirs[i].used) {
+				(void)f_closedir(&g_dirs[i].d);
+				g_dirs[i].used = 0;
+			}
+		}
+		(void)f_mount(0, "0:", 0);
+		g_mounted = 0;
+		g_mounted_stale = 0;
 	}
 
 	/* Mount the NAND asset archive first: the UI fonts/languages are on
@@ -573,6 +606,31 @@ int hontoh_fs_init(void)
 	return 0;
 }
 
+int hontoh_fs_unmount(void)
+{
+	int i;
+
+	vfs_lock();
+	for (i = 0; i < HONTOH_FS_MAX_FD; i++) {
+		if (g_files[i].used) {
+			if (!g_files[i].is_dir)
+				(void)f_close(&g_files[i].fil);
+			g_files[i].used = 0;
+		}
+	}
+	for (i = 0; i < 16; i++) {
+		if (g_dirs[i].used) {
+			(void)f_closedir(&g_dirs[i].d);
+			g_dirs[i].used = 0;
+		}
+	}
+	(void)f_mount(0, "0:", 0);
+	g_mounted = 0;
+	g_mounted_stale = 0;
+	vfs_unlock();
+	return 0;
+}
+
 void hontoh_fs_set_data_root(const char *path)
 {
 	vfs_lock();
@@ -586,7 +644,16 @@ void hontoh_fs_set_data_root(const char *path)
 
 int hontoh_fs_is_mounted(void)
 {
-	return g_mounted;
+	if (!g_mounted)
+		return 0;
+	if (!vfs_card_present()) {
+		g_mounted_stale = 1;
+		return 0;
+	}
+	/* The card was absent at least once since this mount: report it
+	 * unmounted until hontoh_fs_init() tears the old FatFs state down
+	 * and mounts the card anew. */
+	return g_mounted_stale ? 0 : 1;
 }
 
 char *hontoh_fs_get_data_root(char *buf, size_t size)
@@ -1082,6 +1149,8 @@ int stat(const char *path, struct stat *st)
 	FILINFO fno;
 	FRESULT res;
 
+	if (hontoh_dev_stat && hontoh_dev_stat(path, st) == 1)
+		return 0;
 	vfs_lock();
 	/* Asset archive first: files/dirs inside the archive prefix are
 	 * served from NAND (stat falls through for unknown paths). */
@@ -1387,6 +1456,14 @@ int access(const char *path, int amode)
 	if (amode & ~(int)(F_OK | R_OK | W_OK | X_OK)) {
 		errno = EINVAL;
 		return -1;
+	}
+	if (hontoh_dev_access) {
+		int darc = hontoh_dev_access(path, amode);
+
+		if (darc == 1)
+			return 0;
+		if (darc < 0)
+			return -1;
 	}
 	vfs_lock();
 	/* Asset archive first (read-only: W_OK fails for archive files). */

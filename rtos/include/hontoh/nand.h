@@ -108,4 +108,15 @@ int x1600_nand_read(uint32_t byte_off, void *buf, size_t len);
  */
 int x1600_nand_block_isbad(uint32_t byte_off);
 
+/*
+ * Program one page (up to page_size bytes) at a page-aligned byte offset.
+ * The rest of the page is padded with 0xFF.  Only used for the small OTA
+ * boot-selector marker; returns 0 or a negative error (-EIO on program
+ * failure / uncorrectable readback).
+ */
+int x1600_nand_write_page(uint32_t byte_off, const void *buf, size_t len);
+
+/* Erase the 128 KiB block containing byte_off (must be block-aligned). */
+int x1600_nand_erase_block(uint32_t byte_off);
+
 #endif /* HONTOH_NAND_H */

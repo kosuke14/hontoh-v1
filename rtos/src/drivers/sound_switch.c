@@ -40,7 +40,7 @@ int x1600_sadc_read_mv(int channel);
 #define SS_HEADSET_ADC_CH    1
 #define SS_HEADSET_ADC_MIN   0u
 #define SS_HEADSET_ADC_MAX   3300u
-#define SS_HEADSET_ON_STATE  1     /* in range = plugged */
+#define SS_HEADSET_IN_RANGE  1      /* stock adc_range_state */
 
 #define SS_EARPODS_ADC_CH    2
 #define SS_EARPODS_PP_MIN    0u     /* play/pause  */
@@ -57,7 +57,8 @@ int x1600_sadc_read_mv(int channel);
 
 static struct {
     int inited;
-    int hp_reported;        /* debounced headset state */
+    int have_read;
+    int hp_reported;        /* debounced headset switch state */
     int hp_reads;           /* reads in a row differing from reported */
     int mic_on;             /* aldo4 (earpods mic bias) enabled */
 } ss;
@@ -84,11 +85,13 @@ static int ss_headset_raw(void)
 
     if (mv < 0)
         return -1;
-    /* Stock range logic: min <= mv < max -> adc_range_state.  An
-     * unplugged jack floats to the rail and saturates at ~3300 mV. */
-    if ((uint32_t)mv < SS_HEADSET_ADC_MAX)
-        return SS_HEADSET_ON_STATE;
-    return SS_HEADSET_ON_STATE == 0 ? 1 : 0;
+    /* Stock range logic: min <= mv < max -> adc_range_state (1), else
+     * 0.  On the V1 1 is the empty socket and 0 is plugged (measured,
+     * player sysinfo headset_switch_idle_one). */
+    if ((uint32_t)mv >= SS_HEADSET_ADC_MIN &&
+        (uint32_t)mv < SS_HEADSET_ADC_MAX)
+        return SS_HEADSET_IN_RANGE;
+    return SS_HEADSET_IN_RANGE == 0 ? 1 : 0;
 }
 
 int x1600_sound_detect(int *headphone, int *lineout)
@@ -105,13 +108,20 @@ int x1600_sound_detect(int *headphone, int *lineout)
     if (raw < 0)
         return -1;
 
-    /* Report a state once it was read three times in a row. */
-    if (raw == ss.hp_reported) {
+    /* First sample establishes the reported state immediately: the stock
+     * kernel module has been polling since module load, long before the
+     * player reads the switch node. */
+    if (!ss.have_read) {
+        ss.hp_reported = raw;
+        ss.hp_reads = 0;
+        ss.have_read = 1;
+        ss_mic_power(ss.hp_reported == 0);  /* V1 switch: 0 = plugged */
+    } else if (raw == ss.hp_reported) {
         ss.hp_reads = 0;
     } else if (++ss.hp_reads >= SS_DEBOUNCE_READS) {
         ss.hp_reported = raw;
         ss.hp_reads = 0;
-        ss_mic_power(ss.hp_reported);   /* remote mic bias follows */
+        ss_mic_power(ss.hp_reported == 0);  /* remote mic bias follows */
     }
 
     if (headphone != 0)
@@ -126,11 +136,12 @@ int x1600_sound_earpods_key(void)
     int mv;
 
     if (!ss.inited) {
-        if (x1600_sadc_init(SS_ADC_VREF_MV) != 0)
+        int hp, lo;
+
+        if (x1600_sound_detect(&hp, &lo) != 0)
             return -2;
-        ss.inited = 1;
     }
-    if (ss.hp_reported == 0)
+    if (ss.hp_reported != 0)
         return -1;      /* nothing plugged: no mic, no buttons */
 
     mv = x1600_sadc_read_mv(SS_EARPODS_ADC_CH);

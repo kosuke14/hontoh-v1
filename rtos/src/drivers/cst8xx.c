@@ -43,7 +43,7 @@
 #include "hontoh/power.h"
 
 #define TOUCH_BUS		X1600_I2C_BUS1
-#define TOUCH_BUS_HZ		100000u
+#define TOUCH_BUS_HZ		400000u
 #define TOUCH_I2C_ADDR		0x15
 
 #define HYN_REG_DATA		0x00	/* the touch frame */

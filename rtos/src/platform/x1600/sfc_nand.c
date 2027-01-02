@@ -1840,3 +1840,93 @@ int x1600_nand_block_isbad(uint32_t byte_off)
 		return 0;	/* unreadable OOB: treat as good */
 	return g_page_buf[0] != 0xffu;
 }
+
+/* ---- page program / block erase (only for the OTA selector marker) -------- */
+
+static int sfc_nand_write_page_int(uint32_t pageaddr, const uint8_t *buf,
+				   uint32_t len)
+{
+	struct sfc_xfer x;
+	uint8_t status = 0;
+	uint32_t col = 0;
+	int ret;
+
+	if (g_nand.param->plane_select) {
+		uint32_t plane_flag = (pageaddr >> NAND_PLANE_PAGES_SH) & 0x1;
+
+		if (plane_flag)
+			col |= plane_flag << 12;
+	}
+
+	memset(&x, 0, sizeof(x));
+	x.cmd_index = g_nand.param->need_quad ? NAND_QUAD_WRITE_ENABLE
+					      : NAND_STANDARD_WRITE_ENABLE;
+	x.rowaddr = pageaddr;
+	x.columnaddr = col;
+	x.staaddr0 = SPINAND_ADDR_STATUS;
+	x.dataen = ENABLE;
+	x.datalen = len;
+	x.data_dir = 1u;	/* write */
+	x.buf = (uint8_t *)(uintptr_t)buf;
+
+	if (sfc_sync_cdt(&x))
+		return XNAND_EIO;
+	ret = sfc_nand_wait_status(&status, 200000u);
+	if (ret)
+		return ret;
+	if (status & (1u << 3))		/* program fail */
+		return XNAND_EIO;
+	return 0;
+}
+
+int x1600_nand_write_page(uint32_t byte_off, const void *buf, size_t len)
+{
+	uint32_t pagesize;
+
+	if (!g_nand.ready)
+		return XNAND_ENODEV;
+	if (!buf && len != 0u)
+		return XNAND_EINVAL;
+	pagesize = g_nand.param->pagesize;
+	if (pagesize > SFC_PAGE_MAX || (byte_off % pagesize) != 0u ||
+	    len > pagesize)
+		return XNAND_EINVAL;
+
+	memset(g_page_buf, 0xFF, pagesize);
+	if (len)
+		memcpy(g_page_buf, buf, len);
+	return sfc_nand_write_page_int(byte_off / pagesize, g_page_buf,
+				       pagesize);
+}
+
+int x1600_nand_erase_block(uint32_t byte_off)
+{
+	struct sfc_xfer x;
+	uint8_t status = 0;
+	uint32_t blocksize;
+	int ret;
+
+	if (!g_nand.ready)
+		return XNAND_ENODEV;
+	blocksize = g_nand.param->blocksize;
+	if ((byte_off % blocksize) != 0u)
+		return XNAND_EINVAL;
+	if ((uint64_t)byte_off + blocksize >
+	    (uint64_t)g_nand.param->flashsize)
+		return XNAND_EINVAL;
+
+	memset(&x, 0, sizeof(x));
+	x.cmd_index = NAND_ERASE_WRITE_ENABLE;
+	x.rowaddr = byte_off / g_nand.param->pagesize;
+	x.staaddr0 = SPINAND_ADDR_STATUS;
+	x.dataen = DISABLE;
+
+	if (sfc_sync_cdt(&x))
+		return XNAND_EIO;
+	ret = sfc_nand_wait_status(&status, 500000u);
+	if (ret)
+		return ret;
+	if (status & (1u << 2))		/* erase fail */
+		return XNAND_EIO;
+	return 0;
+}

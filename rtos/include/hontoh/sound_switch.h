@@ -7,10 +7,12 @@
  *
  * The V1 detects a plugged headset with SADC channel 1 (the mic line
  * bias; the stock switch parameters are adc_min=0, adc_max=3300 mV,
- * adc_range_state=1: in range = plugged, saturated ~3.3 V = nothing).
- * There is no separate line-out detector on this board (the 3.5 mm
- * jack doubles as line-out; "Balance Lineout En" is a HBC3000 route
- * setting, see hbc3000.h) -- *lineout is always reported 0.
+ * adc_range_state=1).  On the actual V1 the node reads 1 with the
+ * sockets empty and a plug pulls it out of range to 0 (the player's
+ * sysinfo flag headset_switch_idle_one: 1 = nothing plugged, other =
+ * plug present).  There is no separate line-out detector on this board
+ * (the 3.5 mm jack doubles as line-out; "Balance Lineout En" is a
+ * HBC3000 route setting, see hbc3000.h) -- *lineout is always 0.
  *
  * A wired remote (Apple EarPods style) puts its buttons on SADC
  * channel 2, powered by the aldo4 regulator (stock sea_pwr_name);

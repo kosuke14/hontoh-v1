@@ -4,19 +4,16 @@
  * The single-task, single-address-space truth of this platform, spelled in
  * POSIX names so the ported player links and degrades cleanly:
  *
- *   - mount()/umount()/umount2(): the FatFs VFS owns the card and nothing
- *     else is mountable.  mount() on one of the card-root aliases runs
- *     hontoh_fs_init() (idempotent, re-probes) and answers success; other
- *     targets fail with EINVAL.  Unmounting is a recorded no-op: the VFS
- *     never releases the card while the player runs, and nothing else can
- *     hold a reference to the block device.
+ *   - mount()/umount()/umount2(): the FatFs VFS owns the card.  mount() on
+ *     one of the card-root aliases runs hontoh_fs_init() (idempotent,
+ *     re-probes) and answers success; other targets fail with EINVAL.
+ *     umount() tears the card volume down (closing VFS handles and clearing
+ *     the mount), so a card can be removed and reinserted; the NAND asset
+ *     archive stays mounted.
  *   - sync(): hontoh_fs_sync_all() (every open file f_sync'ed under the
  *     VFS mutex).
- *   - reboot(): there is no watchdog or CPM-reset driver wired into this
- *     port yet, so after flushing it prints why it is stopping and parks
- *     with interrupts masked - it does NOT return success silently.  The
- *     player only calls it after system() and sleep() have failed, as the
- *     last step of the power-off / reboot menus.
+ *   - reboot(): flushes, powers the SoC off through the AXP2101 for
+ *     RB_POWER_OFF, and otherwise resets through the TCU watchdog.
  *   - fork(), the exec family, system(), popen(), waitpid() and setsid():
  *     there are no processes on bare metal.  They fail honestly
  *     (EAGAIN/ENOSYS/ECHILD) so every caller takes its documented
@@ -60,7 +57,9 @@
 
 #include "tron/tron.h"
 #include "hontoh/fs.h"
+#include "hontoh/nand.h"
 #include "hontoh/platform.h"
+#include "hontoh/power.h"
 #include "hontoh/watchdog.h"
 
 /* ---- mount family ---------------------------------------------------------- */
@@ -106,15 +105,15 @@ int mount(const char *source, const char *target, const char *filesystemtype,
 
 int umount(const char *target)
 {
-	(void)target;
-	return 0;	/* recorded no-op; see the file header */
+	if (is_card_root(target))
+		return hontoh_fs_unmount();
+	return 0;	/* nothing else is mounted here */
 }
 
 int umount2(const char *target, int flags)
 {
-	(void)target;
 	(void)flags;
-	return 0;	/* recorded no-op; MNT_DETACH included */
+	return umount(target);
 }
 
 /* ---- sync / reboot ---------------------------------------------------------- */
@@ -137,18 +136,23 @@ static void park_after_flush(const char *why)
 
 int reboot(int cmd)
 {
-	switch (cmd) {
-	case RB_AUTOBOOT:
-	case RB_HALT_SYSTEM:
-	case RB_POWER_OFF:
-	case RB_SW_SUSPEND:
-	case RB_KEXEC:
-	default:
-		park_after_flush(cmd == RB_AUTOBOOT ? "RB_AUTOBOOT" :
-				 cmd == RB_POWER_OFF ? "RB_POWER_OFF" :
-				 "other");
+	if (cmd == RB_POWER_OFF) {
+		/* A real power-off: ask the AXP2101 to cut the rails, wait a
+		 * short moment for it to happen, and only fall back to the TCU
+		 * watchdog reset when the PMIC did not accept the command. */
+		x1600_uart_puts("\ndev: power off via AXP2101\n");
+		(void)hontoh_fs_sync_all();
+		if (hontoh_power_off() == 0) {
+			uint64_t t = x1600_ost_now_us();
+
+			while (x1600_ost_now_us() - t < 500000u)
+				;
+		}
+		park_after_flush("RB_POWER_OFF fallback");
 		return -1;	/* unreachable */
 	}
+	park_after_flush(cmd == RB_AUTOBOOT ? "RB_AUTOBOOT" : "other");
+	return -1;	/* unreachable */
 }
 
 /* ---- process family (bare metal: no processes) ------------------------------ */
@@ -201,9 +205,72 @@ pid_t waitpid(pid_t pid, int *status, int options)
 	return -1;
 }
 
+static int last_word_is(const char *command, const char *word)
+{
+	const char *end, *start;
+	size_t wlen = strlen(word);
+
+	if (!command)
+		return 0;
+	end = command + strlen(command);
+	while (end > command && (end[-1] == ' ' || end[-1] == '\t' ||
+				 end[-1] == '\n' || end[-1] == '\r'))
+		end--;
+	start = end;
+	while (start > command && start[-1] != ' ' && start[-1] != '\t' &&
+	       start[-1] != ';' && start[-1] != '&' && start[-1] != '\n')
+		start--;
+	return (size_t)(end - start) == wlen && strncmp(start, word, wlen) == 0;
+}
+
+/* Write the V1 OTA slot selector on the ota partition (mtd5, 0x4f80000).
+ * This is what /usr/bin/bootmode.sh does with nandwrite; the stock Recovery
+ * OS on the other slot reads the SD update file after the reboot. */
+static int v1_set_ota_marker(const char *marker)
+{
+	static const uint32_t ota_base = 0x04F80000u;
+	char page16[256];
+	char check[16];
+	size_t mlen;
+
+	if (x1600_nand_init() != 0 || !x1600_nand_ready())
+		return -1;
+	if (x1600_nand_erase_block(ota_base) != 0)
+		return -1;
+	memset(page16, ' ', sizeof(page16));
+	mlen = strlen(marker);
+	if (mlen > sizeof(page16))
+		return -1;
+	memcpy(page16, marker, mlen);
+	if (x1600_nand_write_page(ota_base, page16, sizeof(page16)) != 0)
+		return -1;
+	if (x1600_nand_read(ota_base, check, sizeof(check)) != 0)
+		return -1;
+	return memcmp(check, marker, mlen) == 0 ? 0 : -1;
+}
+
 int system(const char *command)
 {
-	(void)command;
+	if (command) {
+		if (strstr(command, "bootmode.sh")) {
+			int rc = v1_set_ota_marker(strstr(command, "Recovery")
+						   ? "ota:kernel2"
+						   : "ota:kernel");
+
+			if (rc == 0)
+				return 0;
+			errno = EIO;
+			return -1;
+		}
+		if (last_word_is(command, "reboot")) {
+			reboot(RB_AUTOBOOT);
+			return 0;
+		}
+		if (last_word_is(command, "poweroff")) {
+			reboot(RB_POWER_OFF);
+			return 0;
+		}
+	}
 	/* No /bin/sh, no init, no other programs.  Callers (powermenu,
 	 * power_shutdown, led_i2c's modprobe) all treat failure as "do the
 	 * next fallback", which is exactly what happens. */

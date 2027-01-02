@@ -8,8 +8,7 @@
  *
  *   charge_voltage_limit=4400  REG64h selector 4 (4.40 V)
  *   charge_term_current=100    REG63h 100 mA, termination enabled
- *   constant charge current    780 mA (compas default) -> REG62h selector 13
- *                              (700 mA, the selector below 780)
+ *   constant charge current    480 mA (stock dt) -> REG62h selector 10
  *   input current limit        500 mA (compas default) -> REG16h selector 1
  *   dcdc1 3300 mV on   (system IO)
  *   dcdc2 1100 mV on   (SoC logic)
@@ -110,9 +109,10 @@
 #define AXP2101_CHIP_B		0x4a
 
 /* Charge settings (see header comment). */
-#define AXP_CHARGE_CURRENT_MA	780	/* compas default, stock .sh silent */
+#define AXP_CHARGE_CURRENT_MA	480	/* stock dt constant charge current */
 #define AXP_CHARGE_TERM_MA	100	/* stock charge_term_current */
 #define AXP_INPUT_LIMIT_MA	500	/* compas default */
+#define AXP_PRECHARGE_MA	50	/* stock dt precharge current */
 #define AXP_CV_LIMIT_MV		4400	/* stock charge_voltage_limit */
 
 /* GPIO function codes (5-bit UAE codes of x1600_regs.h, duplicated so this
@@ -337,17 +337,21 @@ static uint8_t axp_iin_sel(uint32_t ma)
 	return (uint8_t)sel;
 }
 
-/* REG64h end of charge voltage: 4100/4200/4350/4400/4500 mV (compas
- * axp_cv_sel; below 4100 mV it is 4100 mV). */
+/* REG64h end of charge voltage selector.  Stock axp2101.ko charger_probe:
+ * <4100->0, <4200->1, <4350->2, <4400->3, <4600->4, else 5, with the
+ * hardware table 0=4.10, 1=4.15, 2=4.20, 3=4.35, 4=4.40, 5=4.50 V.
+ * 4400 mV therefore selects 4 (4.40 V), never 5 (4.50 V). */
 static uint8_t axp_cv_sel(uint32_t mv)
 {
 	if (mv < 4100u)
-		return 1;
+		return 0;
 	if (mv < 4200u)
-		return 2;
+		return 1;
 	if (mv < 4350u)
-		return 3;
+		return 2;
 	if (mv < 4400u)
+		return 3;
+	if (mv < 4600u)
 		return 4;
 	return 5;
 }
@@ -538,9 +542,9 @@ int hontoh_power_init(void)
 	 *   TS pin as battery temperature input with the charge thresholds
 	 *   CV 4.40 V (stock charge_voltage_limit), coin cell 3.0 V
 	 *   CHGLED function off, the LED driver owns the charging LED
-	 *   low warnings 15 %/0 %, precharge 100 mA
+	 *   low warnings 15 %/0 %, precharge 50 mA
 	 *   termination 100 mA (stock charge_term_current), enabled
-	 *   input current limit 500 mA, constant charge current 780 mA
+	 *   input current limit 500 mA, constant charge current 480 mA
 	 *   battery detection on, BATFET on, VBAT/TS ADCs on
 	 */
 	if (axp_upd(AXP_COMM_CFG, 0x0c, 0x0c) != 0 ||
@@ -551,7 +555,7 @@ int hontoh_power_init(void)
 	    axp_upd(AXP_BTN_CHG_CV, 0x07, 3) != 0 ||
 	    axp_upd(AXP_CHGLED, 0x07, 0x00) != 0 ||
 	    axp_wr(AXP_LOW_WARN, 0xa0) != 0 ||
-	    axp_upd(AXP_IPRECHG, 0x0f, 4) != 0 ||
+	    axp_upd(AXP_IPRECHG, 0x0f, AXP_PRECHARGE_MA / 25u) != 0 ||
 	    axp_upd(AXP_ITERM, 0x1f,
 		    (uint8_t)(0x10 | AXP_CHARGE_TERM_MA / 25)) != 0 ||
 	    axp_upd(AXP_IIN_LIM, 0x07, axp_iin_sel(AXP_INPUT_LIMIT_MA)) != 0 ||
@@ -597,6 +601,22 @@ int hontoh_power_init(void)
 io_fail:
 	x1600_uart_puts("axp2101: register access failed\n");
 	return -1;
+}
+
+/* Cut the SoC supply: AXP_COMM_CFG bit 0 (compas axp20x_power_off). */
+int hontoh_power_off(void)
+{
+	uint8_t val;
+
+	if (!pw_inited && hontoh_power_init() != 0)
+		return -1;
+	if (!pw_ok)
+		return -1;
+	if (axp_rd(AXP_COMM_CFG, &val) != 0)
+		return -1;
+	if (axp_wr(AXP_COMM_CFG, (uint8_t)(val | 0x01u)) != 0)
+		return -1;
+	return 0;
 }
 
 int hontoh_power_battery_read(struct hontoh_battery *out)

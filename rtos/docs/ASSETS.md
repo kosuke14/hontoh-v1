@@ -143,7 +143,7 @@ Verified V1 bases (from the actual cloner partition table,
 The archive must fit **24 MiB** (`0x01800000` = 25,165,824 bytes)
 because the updater alternates the two rootfs slots;
 `mk_rtos_rootfs.sh` and `pack_rtos_upt.sh` enforce the limit.  The
-current archive is ~23,767,136 bytes (37 zlib-compressed entries).
+current archive is 23,769,616 bytes (104 entries, 37 zlib-compressed).
 A custom base can be set with `hontoh_assetfs_set_base(byte_off)`;
 otherwise init uses the defaults plus the scan.
 

@@ -99,15 +99,15 @@ Disassembly of the actual V1 SPL (`/tmp/opencode/spl_v1.asm`, linked at
   fallback path programs UART2 at the same 3,000,000 baud
   (`UART_CONSOLE_BAUD` in `rtos/src/platform/x1600/uart.c`).
 
-### Hontoh 1.1.2 stage-1 layout (implemented)
+### Hontoh 1.1.3 stage-1 layout (implemented)
 
 | Item | Address |
 |---|---|
 | Stage-1 loader (kernel-slot uImage payload) | linked/executed at `0x80F00000`, <= 1 MiB (`loader.ld` assert) |
 | Player link/entry | `0x81000000` |
 | `player.gz` staging buffer (8 MiB window) | `0x83000000` |
-| Player heap | from end of image (~`0x82EE2300`) to `0x83A00000` |
-| Boot stack top | `0x83F00000` |
+| Player heap | from end of image (~`0x82EE38B0`) to `0x83F00000` |
+| Boot stack top | `0x83FF0000` |
 
 Stage-1 sequence: white LED PC01 high -> ST7789 display/backlight init and
 white splash -> UART2 console (3,000,000 baud 8N1) -> SFC NAND init
@@ -130,7 +130,7 @@ jump to `0x81000000`.
   `pack_rtos_upt.sh` (`RTOS_ROOTFS_PART_MAX`, default 25165824) enforce
   **<= 0x01800000 (24 MiB)** so the OTA succeeds into `rootfs2` as well.
   Compression (type-2 zlib entries, files <= 700 KiB) brings the current
-  archive to ~23.77 MB (23,767,136 bytes) — under the limit.
+  archive to ~23.77 MB (23,769,616 bytes) — under the limit.
 - Kernel slot size: 5 MiB (`0x500000`) each.  The stage-1 uImage is
   <= 1 MiB; the host check defaults to a conservative 4 MiB.
 
@@ -144,11 +144,26 @@ jump to `0x81000000`.
   skipping; SPL/our assetfs must skip bad blocks.
 - Stock V1 uImage: load=entry=`0x80F00000`, legacy uImage, os=Linux,
   arch=MIPS, type=kernel, comp=none.
-- V1 display: 2.0" 240x320 touchscreen (actual panel/controller must match
-  stock V1 driver; stock DTS is generic Halley6).
-- Audio: 2x Cirrus Logic CS43131; 3.5mm SE + 4.4mm balanced.
-- Battery 1400 mAh; AXP2101 PMIC, CW2015 gauge, SGM31324 RGB LED (from
-  stock drivers; verify board pins).
+- V1 display: 2.0" 240x320 ST7789V on the X1600 DPU smart-LCD bus
+  (`SLCD_CFG = 0x00800140`: DBI type 001, WR_DP, TE_DP; stock pixel clock
+  clamps to ~5 MHz from MPLL; PA0-7 data, PA25 DC, PA26 WR, PA27 TE as
+  device function; PA24 RD, PB04 CS, PB05 RST as GPIO; bldo1/bldo2 panel
+  rails; PWM0 PC00 + PA22 backlight).
+- Touch: CST8xx on I2C bus 1 at 400 kHz, address 0x15, reset PA17,
+  IRQ PA16, aldo2 3.3 V; keys: PC31 power (active-low), PC28 previous
+  (active-high), ADC ch0 transport/volume ladder; LED: SGM31324 bus 0
+  address 0x30, white LED PC01.
+- Audio: 2x Cirrus Logic CS43131; 3.5mm SE + 4.4mm balanced.  V1 headset
+  switch (`SADC ch1`, node `/sys/class/switch/headset/state`) reads **1
+  with the sockets empty, 0 plugged**; wired remote buttons are on SADC
+  ch2 (0-10/100-300/400-600 mV) with mic bias on aldo4.
+- Battery 1400 mAh; AXP2101 PMIC (CV table: 0=4.10, 1=4.15, 2=4.20,
+  3=4.35, 4=4.40, 5=4.50 V; stock 4400 mV selects 4, charge current
+  480 mA, precharge 50 mA, termination 100 mA; power-off via COMM_CFG
+  bit 0), CW2015 gauge, SGM31324 RGB LED.
+- On-device OTA: the `ota` partition at `0x4f80000` (mtd5) holds the slot
+  selector; writing `ota:kernel2` and rebooting starts the stock Recovery
+  OS (kernel2/rootfs2), which reads `v1.upt` from the SD card.
 - Cloner package `images/u-boot.bin` version string:
   `U-Boot SPL 2013.07-g2a44fbe (Jun 25 2025 - 18:40:49)`.
 
@@ -176,3 +191,37 @@ the main rootfs.
 - early diagnostics: stage-1 drives the white LED (PC01) and paints a
   white ST7789 splash before anything that can stall, so a boot failure
   is visible on the panel even when the archive or player never starts.
+
+## 1.1.3 fixes
+
+- **Compressed asset reads respect EOF.** 1.1.2 added type-2 zlib assets,
+  but `hontoh_assetfs_read()` handled the inflated buffer before the shared
+  EOF/size clamp, so a read larger than the remaining bytes could copy past
+  the end of the inflated buffer and never report EOF. 1.1.3 moves the zlib
+  branch below the clamp. `rtos/tests/assetfs_host_test.c` now packs
+  compressed files and covers an oversized read, EOF after it, and seeking
+  back for a full read.
+- **Display parity with stock `soc_fb.ko` / `lcd_st7789_8080_8bit.ko`:**
+  `SLCD_CFG` now programs `0x00800140` (DBI type 001 + WR_DP + TE_DP)
+  instead of just `WR_DP`; pixel clock target lowered from 30 MHz to
+  ~5 MHz (stock's divider clamps there); missing gamma+ byte `0x0E`
+  restored; stage-1 panel rails are re-asserted when the player later
+  calls display init (cold-boot PMIC retry).
+- **PMIC parity with stock `axp2101.ko`:** fixed the charge-voltage
+  selector off-by-one (4400 mV now selects 4 = 4.40 V, not 5 = 4.50 V);
+  charge current default 480 mA (selector 10) and precharge 50 mA match
+  the stock device tree.
+- **Headset / wired remote / keys:** `/sys/class/switch/headset/state`,
+  `/sys/devices/platform/earpods_adc/earpods_adc/earpods_adc_sw` and a
+  named `/dev/input/event3` (`earpods_adc`) expose SADC headset/remote
+  detection to the player; touch I2C raised to the stock 400 kHz.
+- **Storage / power / OTA:** `/dev/mmcblk*` reports ENOENT and opens fail
+  when no card is present; card removal unmounts FatFs and re-probe picks
+  up a new card; `reboot(RB_POWER_OFF)` powers off via the AXP2101 and
+  on-device firmware update writes the `ota:kernel2` selector on the
+  `ota` partition through the SFC NAND driver, then reboots into stock
+  Recovery; `system()` handles `bootmode.sh`, `reboot` and `poweroff`;
+  stdio `dup2` redirection and 64 stdio slots support logging and
+  FreeType's open font files; `/usr/resource/bt_name` added.
+- Player heap/stack grew: heap now `_end..0x83F00000`, stack
+  `0x83FF0000` (1 MiB). Archive is 23,769,616 bytes (104 entries).

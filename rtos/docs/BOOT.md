@@ -4,7 +4,7 @@ How the stock V1 boot chain starts an image, how to package the Hontoh RTOS
 so that the same chain starts it, and the limits that keep an OTA from
 bricking the device.  The stock facts below are the verified values from the
 actual V1 cloner package and update images; the raw evidence is in
-`rtos/docs/V1_BOOT_SPEC.md`.  This describes the current release (1.1.2).
+`rtos/docs/V1_BOOT_SPEC.md`.  This describes the current release (1.1.3).
 
 ## Stock boot flow: on-NAND SPL direct boot
 
@@ -86,8 +86,8 @@ kernel+rootfs pair, writes it, then flips the `ota` marker.  Consequences:
 | SPL | linked `0x80001000`; stages the uImage header at `0x80100000` |
 | Stage-1 loader | `0x80F00000..0x81000000` (<= 1 MiB, linker-asserted) |
 | player.gz staging | `0x83000000` (8 MiB input window) |
-| Player image | `0x81000000`.. ; heap to `0x83A00000` |
-| Boot stack top | `0x83F00000` |
+| Player image | `0x81000000`.. ; heap to `0x83F00000` |
+| Boot stack top | `0x83FF0000` |
 | MMIO | kseg1, `0xA0000000 | phys` (uncached) |
 
 Peripheral MMIO (physical → kseg1):
@@ -160,7 +160,7 @@ kernel slot, so the firmware is split in two:
 | Flash area | Content | Size |
 |---|---|---|
 | `kernel` slot (legacy uImage at `0x80F00000`) | Stage-1 loader (`rtos/loader/`, uncompressed) | <= 1 MiB (linker-asserted) |
-| `rootfs` / `rootfs2` (HONTOHAS1 archive at `0x580000` / `0x3780000`) | `/usr/resource/sonix/...` + `/usr/resource/.boot/player.gz` | ~23.77 MB (23,767,136 bytes, limit 24 MiB) |
+| `rootfs` / `rootfs2` (HONTOHAS1 archive at `0x580000` / `0x3780000`) | `/usr/resource/sonix/...` + `/usr/resource/.boot/player.gz` | ~23.77 MB (23,769,616 bytes, limit 24 MiB) |
 
 Boot flow:
 
@@ -189,8 +189,8 @@ Boot flow:
    `/usr/resource` through the VFS asset hooks — **before** attempting the
    SD/FatFs mount, so fonts/languages/themes load from NAND even with no
    card (the archive can also coexist with a card at `/mnt/sd_0`).  The
-   player heap runs from the end of the image (~`0x82EE2300`) to
-   `0x83A00000`; the boot stack top is `0x83F00000`.
+   player heap runs from the end of the image (~`0x82EE38B0`) to
+   `0x83F00000`; the boot stack top is `0x83FF0000` (top 1 MiB of RAM).
 
 Build and package:
 
