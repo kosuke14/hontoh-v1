@@ -272,13 +272,13 @@ uint32_t x1600_display_stride_px(void)
     return HONTOH_SCREEN_WIDTH;
 }
 
-void x1600_display_flush(const struct hontoh_rect *r)
+void x1600_display_flush_src(const uint16_t *fb, const struct hontoh_rect *r)
 {
     struct hontoh_rect clip;
     uint16_t x, y;
     const uint16_t *src;
 
-    if (!display_ready)
+    if (!display_ready || !fb)
         return;
 
     if (r == NULL) {
@@ -308,7 +308,7 @@ void x1600_display_flush(const struct hontoh_rect *r)
     if (x1600_lcd_slcd_data_begin() != 0)
         return;
 
-    src = display_fb + (uint32_t)clip.y * HONTOH_SCREEN_WIDTH + clip.x;
+    src = fb + (uint32_t)clip.y * HONTOH_SCREEN_WIDTH + clip.x;
     for (y = 0; y < clip.h; y++) {
         for (x = 0; x < clip.w; x++) {
 #if HONTOH_ST7789_PIXEL_BYTES
@@ -326,6 +326,11 @@ void x1600_display_flush(const struct hontoh_rect *r)
     }
 
     x1600_lcd_slcd_data_end();
+}
+
+void x1600_display_flush(const struct hontoh_rect *r)
+{
+    x1600_display_flush_src(display_fb, r);
 }
 
 void x1600_display_set_backlight(uint8_t percent)

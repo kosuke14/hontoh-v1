@@ -29,6 +29,15 @@
  *   anything else under / -> microSD volume root
  * Relative paths resolve against the process cwd (initially "/").
  *
+ * Read-only overlay: when the NAND asset archive (HONTOHAS1) is mounted
+ * by hontoh_assetfs_init() - called from hontoh_fs_init() - paths under
+ * its prefix (/usr/resource by default) are served from flash through
+ * rtos/src/fs/assetfs.c before the mapping above applies; unknown paths
+ * keep falling through to the card.  See hontoh/assetfs.h and
+ * rtos/docs/ASSETS.md.  Asset file descriptors live in the reserved
+ * range 12288..12351 (HONTOH_ASSET_FD_BASE), disjoint from every other
+ * descriptor range.
+ *
  * Concurrency: every call is serialised with a priority-inheritance µITRON
  * mutex (tk_cre_mtx/tk_loc_mtx/tk_unl_mtx), created by hontoh_fs_init().
  * Never call any of these functions from an interrupt handler, and never

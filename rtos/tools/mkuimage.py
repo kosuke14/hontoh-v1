@@ -21,6 +21,8 @@ IH_OS_LINUX = 5
 IH_ARCH_MIPS = 5
 IH_TYPE_KERNEL = 2
 IH_COMP_NONE = 0
+IH_COMP_GZIP = 1
+COMP_NAMES = {"none": IH_COMP_NONE, "gzip": IH_COMP_GZIP}
 
 # ih_magic, ih_hcrc, ih_time, ih_size, ih_load, ih_ep, ih_dcrc,
 # ih_os, ih_arch, ih_type, ih_comp, ih_name[32]
@@ -39,7 +41,7 @@ def crc32(data):
     return zlib.crc32(data) & 0xFFFFFFFF
 
 
-def build_header(data, load, entry, name, timestamp=DEFAULT_TIME):
+def build_header(data, load, entry, name, timestamp=DEFAULT_TIME, comp=IH_COMP_NONE):
     """Return the 64-byte legacy header for `data` with correct CRCs."""
     name_bytes = name.encode("utf-8")
     if len(name_bytes) >= NAME_SIZE:
@@ -58,15 +60,27 @@ def build_header(data, load, entry, name, timestamp=DEFAULT_TIME):
         IH_OS_LINUX,
         IH_ARCH_MIPS,
         IH_TYPE_KERNEL,
-        IH_COMP_NONE,
+        comp,
         name_bytes,
     )
     hcrc = crc32(header)
     return header[:4] + struct.pack(">I", hcrc) + header[8:]
 
 
-def build_uimage(data, load, entry, name, timestamp=DEFAULT_TIME):
-    return build_header(data, load, entry, name, timestamp) + data
+def compress_payload(data, comp_name):
+    """Compress the payload as selected by --compress (none/gzip)."""
+    if comp_name == "none":
+        return data, IH_COMP_NONE
+    if comp_name == "gzip":
+        import gzip
+        return gzip.compress(data, compresslevel=9, mtime=0), IH_COMP_GZIP
+    raise ValueError("unknown compression %r (use none or gzip)" % comp_name)
+
+
+def build_uimage(data, load, entry, name, timestamp=DEFAULT_TIME,
+                 comp_name="none"):
+    payload, comp_id = compress_payload(data, comp_name)
+    return build_header(payload, load, entry, name, timestamp, comp_id) + payload
 
 
 def parse_header(buf):
@@ -164,6 +178,8 @@ def main(argv):
                     help="image name, max %d bytes (default %r)" % (NAME_SIZE - 1, DEFAULT_NAME))
     ap.add_argument("--time", default="0x%X" % DEFAULT_TIME, metavar="T",
                     help="ih_time stamp (default 0 for reproducible builds)")
+    ap.add_argument("--compress", default="none", choices=("none", "gzip"),
+                    help="payload compression (default none; gzip sets ih_comp=1)")
     ap.add_argument("--selftest", action="store_true",
                     help="run the built-in selftest and exit")
     args = ap.parse_args(argv)
@@ -192,7 +208,8 @@ def main(argv):
         return 2
 
     try:
-        image = build_uimage(data, load, entry, args.name, stamp)
+        image = build_uimage(data, load, entry, args.name, stamp,
+                             comp_name=args.compress)
     except ValueError as exc:
         print("mkuimage: %s" % exc, file=sys.stderr)
         return 2
@@ -204,8 +221,9 @@ def main(argv):
         print("mkuimage: cannot write %s: %s" % (args.outfile, exc), file=sys.stderr)
         return 2
 
-    print("mkuimage: %s: %d payload + %d header = %d bytes, load=0x%08X entry=0x%08X name=%r"
-          % (args.outfile, len(data), HEADER_SIZE, len(image), load, entry, args.name))
+    print("mkuimage: %s: %d payload (%s) + %d header = %d bytes, load=0x%08X entry=0x%08X name=%r"
+          % (args.outfile, len(image) - HEADER_SIZE, args.compress, HEADER_SIZE,
+             len(image), load, entry, args.name))
     return 0
 
 

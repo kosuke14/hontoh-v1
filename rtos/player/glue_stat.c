@@ -51,7 +51,7 @@
 /* glue_dev.c: the only file-backed mapping this platform can honour
  * (the /dev/fb0 panel buffer).  Weak: glue_stat.c also compiles into
  * builds without the device layer. */
-extern void *hontoh_dev_mmap(int fd, size_t length) __attribute__((weak));
+extern void *hontoh_dev_mmap(int fd, size_t length, uint32_t offset) __attribute__((weak));
 extern int hontoh_dev_munmap(void *addr, size_t length) __attribute__((weak));
 
 /* Shared with glue_syscall.c (SYS_renameat2); defined below. */
@@ -448,7 +448,7 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 		 * MAP_FIXED request for another address cannot be
 		 * honoured and fails instead of being faked.
 		 */
-		if (offset != 0 || (flags & MAP_FIXED)) {
+		if (flags & MAP_FIXED) {
 			errno = ENODEV;
 			return MAP_FAILED;
 		}
@@ -456,7 +456,7 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 			errno = ENODEV;
 			return MAP_FAILED;
 		}
-		p = hontoh_dev_mmap(fd, length);
+		p = hontoh_dev_mmap(fd, length, (uint32_t)offset);
 		if (p == MAP_FAILED) {
 			if (errno == 0)
 				errno = ENODEV;
@@ -491,11 +491,11 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 
 void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off64_t offset)
 {
-	if (offset != 0) {
+	if (offset < 0 || offset > 0xffffffffLL) {
 		errno = ENODEV;
 		return MAP_FAILED;
 	}
-	return mmap(addr, length, prot, flags, fd, 0);
+	return mmap(addr, length, prot, flags, fd, (off_t)offset);
 }
 
 int munmap(void *addr, size_t length)

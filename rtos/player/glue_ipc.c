@@ -63,6 +63,14 @@ extern int hontoh_dev_input_ready(int fd);
 extern int hontoh_dev_input_node(int fd);
 /* glue_net.c: socket fd classification for poll(). */
 extern int hontoh_net_poll_probe(int fd, short events, short *revents);
+/* glue_net.c: socket fds (8192..8255) ride these VFS hooks one step past
+ * the IPC range.  glue_dev.c owns the POSIX close/read/write/fcntl
+ * symbols and delegates here; nothing in the net pass defines them. */
+extern int hontoh_net_close(int fd, int *rc);
+extern int hontoh_net_read(int fd, void *buf, size_t count, ssize_t *out);
+extern int hontoh_net_write(int fd, const void *buf, size_t count,
+			    ssize_t *out);
+extern int hontoh_net_fcntl(int fd, int cmd, long arg, long *out);
 
 /* ---- fd range ----------------------------------------------------------- */
 
@@ -281,7 +289,7 @@ int hontoh_ipc_read(int fd, void *buf, size_t count, ssize_t *out)
 	struct ipc_fd *d = ipc_fd_of(fd);
 
 	if (!d)
-		return 0;
+		return hontoh_net_read(fd, buf, count, out);
 	if (!buf && count > 0) {
 		errno = EFAULT;
 		*out = -1;
@@ -368,7 +376,7 @@ int hontoh_ipc_write(int fd, const void *buf, size_t count, ssize_t *out)
 	struct ipc_fd *d = ipc_fd_of(fd);
 
 	if (!d)
-		return 0;
+		return hontoh_net_write(fd, buf, count, out);
 	if (!buf && count > 0) {
 		errno = EFAULT;
 		*out = -1;
@@ -458,7 +466,7 @@ int hontoh_ipc_close(int fd, int *rc)
 	struct ipc_fd *d = ipc_fd_of(fd);
 
 	if (!d)
-		return 0;
+		return hontoh_net_close(fd, rc);
 	if (d->kind == IPC_EVENTFD)
 		memset(&g_efds[d->idx], 0, sizeof(g_efds[0]));
 	else
@@ -510,7 +518,7 @@ int hontoh_ipc_fcntl(int fd, int cmd, long arg, long *out)
 	struct ipc_fd *d = ipc_fd_of(fd);
 
 	if (!d)
-		return 0;
+		return hontoh_net_fcntl(fd, cmd, arg, out);
 	switch (cmd) {
 	case F_GETFL:
 		*out = O_RDWR | (d->nonblock ? O_NONBLOCK : 0);

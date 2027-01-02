@@ -61,6 +61,7 @@
 #include "tron/tron.h"
 #include "hontoh/fs.h"
 #include "hontoh/platform.h"
+#include "hontoh/watchdog.h"
 
 /* ---- mount family ---------------------------------------------------------- */
 
@@ -127,12 +128,9 @@ static void park_after_flush(const char *why)
 {
 	x1600_uart_puts("\ndev: reboot(");
 	x1600_uart_puts(why);
-	x1600_uart_puts("): no reset source is wired on this platform yet;"
-			" state flushed, parking. Power-cycle the device.\n");
+	x1600_uart_puts("): flushing and resetting via TCU watchdog\n");
 	(void)hontoh_fs_sync_all();
-	/* Mask interrupts and wait forever: the truthful answer to "reboot"
-	 * on a platform with no reset driver is a stop, not a return. */
-	__asm__ volatile ("di");
+	x1600_system_reset();
 	for (;;)
 		__asm__ volatile ("wait");
 }
@@ -311,11 +309,11 @@ int klogctl(int type, char *bufp, int len)
 
 int settimeofday(const struct timeval *tv, const struct timezone *tz)
 {
-	(void)tv;
 	(void)tz;
-	/* The wall clock is pinned to the get_fattime() epoch (no RTC);
-	 * there is nothing to store it in.  Callers get success so a
-	 * time-setting attempt is not an error path. */
+	if (tv) {
+		extern void hontoh_time_set_epoch(time_t epoch);
+		hontoh_time_set_epoch(tv->tv_sec);
+	}
 	return 0;
 }
 

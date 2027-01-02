@@ -33,6 +33,7 @@
 
 #include "tron/tron.h"
 #include "hontoh/fs.h"
+#include "hontoh/assetfs.h"
 
 /* Freestanding runtime heap (rtos/src/runtime/heap.c), declared locally as
  * in rtos/src/runtime/stdlib2.c - <stdlib.h> is not included on purpose. */
@@ -80,6 +81,45 @@ extern int hontoh_dev_closedir(void *dir, int *rc) __attribute__((weak));
 extern int hontoh_dev_rewinddir(void *dir) __attribute__((weak));
 extern int hontoh_dev_dirfd(void *dir, int *out) __attribute__((weak));
 extern int hontoh_dev_fdopendir(int fd, void **out) __attribute__((weak));
+
+/*
+ * Asset archive layer (rtos/src/fs/assetfs.c): read-only files under the
+ * HONTOHAS1 NAND archive prefix (/usr/resource by default).  Same hook
+ * convention as the device layer, plus fd-level hooks for the reserved
+ * descriptor range [HONTOH_ASSET_FD_BASE, .. + HONTOH_ASSET_MAX_FD)
+ * (12288..12351; disjoint from device 64.., IPC 4096.. and net 8192..).
+ * Weak so a VFS object without assetfs.c still links (then every path
+ * falls through to FatFs exactly as before this layer existed).
+ */
+extern int  hontoh_assetfs_init(void) __attribute__((weak));
+extern int  hontoh_assetfs_open(const char *path, int flags, int *out_fd)
+	__attribute__((weak));
+extern int  hontoh_assetfs_read(int fd, void *buf, size_t count, ssize_t *out)
+	__attribute__((weak));
+extern int  hontoh_assetfs_lseek(int fd, off_t offset, int whence, off_t *out)
+	__attribute__((weak));
+extern int  hontoh_assetfs_close(int fd, int *rc) __attribute__((weak));
+extern int  hontoh_assetfs_fsync(int fd, int *rc) __attribute__((weak));
+extern int  hontoh_assetfs_fstat(int fd, struct stat *st)
+	__attribute__((weak));
+extern int  hontoh_assetfs_stat(const char *path, struct stat *st)
+	__attribute__((weak));
+extern int  hontoh_assetfs_access(const char *path, int amode)
+	__attribute__((weak));
+extern int  hontoh_assetfs_opendir(const char *path, void **out)
+	__attribute__((weak));
+extern int  hontoh_assetfs_readdir(void *dir, struct dirent **out)
+	__attribute__((weak));
+extern int  hontoh_assetfs_rewinddir(void *dir) __attribute__((weak));
+extern int  hontoh_assetfs_closedir(void *dir, int *rc)
+	__attribute__((weak));
+
+/* 1 when fd belongs to the assetfs reserved range. */
+static int vfs_is_asset_fd(int fd)
+{
+	return fd >= HONTOH_ASSET_FD_BASE &&
+	       fd < HONTOH_ASSET_FD_BASE + HONTOH_ASSET_MAX_FD;
+}
 
 /* ---- File / directory tables -------------------------------------------- */
 
@@ -488,6 +528,17 @@ static int vfs_ensure_data_root(void)
 
 /* ---- Init / mount --------------------------------------------------------- */
 
+/*
+ * Mount the NAND asset archive (HONTOHAS1) if one is present.  Weak
+ * hook: assetfs.c may be absent (stub builds).  Independent of the SD
+ * card - attempted even when the volume mount failed - and idempotent.
+ */
+static void vfs_assetfs_try_mount(void)
+{
+	if (hontoh_assetfs_init)
+		(void)hontoh_assetfs_init();
+}
+
 int hontoh_fs_init(void)
 {
 	FRESULT res;
@@ -497,6 +548,7 @@ int hontoh_fs_init(void)
 	if (g_mounted) {
 		vfs_ensure_data_root();
 		vfs_unlock();
+		vfs_assetfs_try_mount();
 		return 0;
 	}
 
@@ -506,6 +558,7 @@ int hontoh_fs_init(void)
 	if (res != FR_OK) {
 		g_mounted = 0;
 		vfs_unlock();
+		vfs_assetfs_try_mount();
 		return -1;		/* no card / no FAT volume */
 	}
 	g_mounted = 1;
@@ -514,6 +567,7 @@ int hontoh_fs_init(void)
 	vfs_ensure_data_root();
 
 	vfs_unlock();
+	vfs_assetfs_try_mount();
 	return 0;
 }
 
@@ -602,6 +656,27 @@ int open(const char *path, int flags, ...)
 	}
 
 	vfs_lock();
+
+	/* Asset archive next (works with or without the SD card): plain
+	 * read requests for paths inside the HONTOHAS1 archive are served
+	 * from NAND; anything else falls through to FatFs. */
+	if (hontoh_assetfs_open) {
+		char abs[HONTOH_FS_MAX_PATH];
+		int afd = -1;
+
+		if (vfs_resolve(path, abs, sizeof(abs)) == 0) {
+			int arc = hontoh_assetfs_open(abs, flags, &afd);
+
+			if (arc == 1) {
+				vfs_unlock();
+				return afd;
+			}
+			if (arc < 0) {
+				vfs_unlock();
+				return -1;
+			}
+		}
+	}
 
 	if (!g_mounted) {
 		errno = ENODEV;
@@ -711,6 +786,18 @@ int close(int fd)
 			return rc;
 	}
 	vfs_lock();
+	if (vfs_is_asset_fd(fd)) {
+		int arc, arc_rc = 0;
+
+		arc = hontoh_assetfs_close ?
+		      hontoh_assetfs_close(fd, &arc_rc) : 0;
+		vfs_unlock();
+		if (arc == 1)
+			return arc_rc;
+		if (arc == 0)
+			errno = EBADF;
+		return -1;
+	}
 	f = vfs_fd_get(fd);
 	if (!f) {
 		vfs_unlock();
@@ -746,6 +833,18 @@ ssize_t read(int fd, void *buf, size_t count)
 			return dev_ret;
 	}
 	vfs_lock();
+	if (vfs_is_asset_fd(fd)) {
+		ssize_t aout = -1;
+		int arc = hontoh_assetfs_read ?
+			  hontoh_assetfs_read(fd, buf, count, &aout) : 0;
+
+		vfs_unlock();
+		if (arc == 1)
+			return aout;
+		if (arc == 0)
+			errno = EBADF;
+		return -1;
+	}
 	f = vfs_fd_get(fd);
 	if (!f) {
 		vfs_unlock();
@@ -842,6 +941,18 @@ off_t lseek(int fd, off_t offset, int whence)
 			return dev_ret;
 	}
 	vfs_lock();
+	if (vfs_is_asset_fd(fd)) {
+		off_t aout = -1;
+		int arc = hontoh_assetfs_lseek ?
+			  hontoh_assetfs_lseek(fd, offset, whence, &aout) : 0;
+
+		vfs_unlock();
+		if (arc == 1)
+			return aout;
+		if (arc == 0)
+			errno = EBADF;
+		return -1;
+	}
 	f = vfs_fd_get(fd);
 	if (!f) {
 		vfs_unlock();
@@ -902,6 +1013,18 @@ int fsync(int fd)
 			return rc;
 	}
 	vfs_lock();
+	if (vfs_is_asset_fd(fd)) {
+		int arc, arc_rc = 0;
+
+		arc = hontoh_assetfs_fsync ?
+		      hontoh_assetfs_fsync(fd, &arc_rc) : 0;
+		vfs_unlock();
+		if (arc == 1)
+			return arc_rc;
+		if (arc == 0)
+			errno = EBADF;
+		return -1;
+	}
 	f = vfs_fd_get(fd);
 	if (!f) {
 		vfs_unlock();
@@ -958,6 +1081,24 @@ int stat(const char *path, struct stat *st)
 	FRESULT res;
 
 	vfs_lock();
+	/* Asset archive first: files/dirs inside the archive prefix are
+	 * served from NAND (stat falls through for unknown paths). */
+	if (hontoh_assetfs_stat) {
+		char abs[HONTOH_FS_MAX_PATH];
+		int arc;
+
+		if (vfs_resolve(path, abs, sizeof(abs)) == 0) {
+			arc = hontoh_assetfs_stat(abs, st);
+			if (arc == 1) {
+				vfs_unlock();
+				return 0;
+			}
+			if (arc < 0) {
+				vfs_unlock();
+				return -1;
+			}
+		}
+	}
 	if (!g_mounted) {
 		errno = ENODEV;
 		goto fail;
@@ -991,6 +1132,17 @@ int fstat(int fd, struct stat *st)
 	if (hontoh_dev_fstat && hontoh_dev_fstat(fd, st) == 1)
 		return 0;
 	vfs_lock();
+	if (vfs_is_asset_fd(fd)) {
+		int arc = hontoh_assetfs_fstat ?
+			  hontoh_assetfs_fstat(fd, st) : 0;
+
+		vfs_unlock();
+		if (arc == 1)
+			return 0;
+		if (arc == 0)
+			errno = EBADF;
+		return -1;
+	}
 	f = vfs_fd_get(fd);
 	if (!f) {
 		vfs_unlock();
@@ -1235,6 +1387,23 @@ int access(const char *path, int amode)
 		return -1;
 	}
 	vfs_lock();
+	/* Asset archive first (read-only: W_OK fails for archive files). */
+	if (hontoh_assetfs_access) {
+		char abs[HONTOH_FS_MAX_PATH];
+		int arc;
+
+		if (vfs_resolve(path, abs, sizeof(abs)) == 0) {
+			arc = hontoh_assetfs_access(abs, amode);
+			if (arc == 1) {
+				vfs_unlock();
+				return 0;
+			}
+			if (arc < 0) {
+				vfs_unlock();
+				return -1;
+			}
+		}
+	}
 	if (!g_mounted) {
 		errno = ENODEV;
 		goto fail;
@@ -1354,6 +1523,24 @@ DIR *opendir(const char *path)
 	}
 
 	vfs_lock();
+	/* Asset archive directories (fonts/languages scans) come next. */
+	if (hontoh_assetfs_opendir) {
+		char abs[HONTOH_FS_MAX_PATH];
+		void *adir = NULL;
+
+		if (vfs_resolve(path, abs, sizeof(abs)) == 0) {
+			int arc = hontoh_assetfs_opendir(abs, &adir);
+
+			if (arc == 1) {
+				vfs_unlock();
+				return (DIR *)adir;
+			}
+			if (arc < 0) {
+				vfs_unlock();
+				return NULL;
+			}
+		}
+	}
 	if (!g_mounted) {
 		errno = ENODEV;
 		goto fail;
@@ -1406,6 +1593,14 @@ struct dirent *readdir(DIR *dir)
 		return ent;
 	}
 
+	/* Asset archive streams next (same hook convention). */
+	if (hontoh_assetfs_readdir &&
+	    hontoh_assetfs_readdir(dir, &ent) == 1) {
+		if (ent)
+			errno = saved_errno;
+		return ent;
+	}
+
 	errno = 0;
 
 	vfs_lock();
@@ -1452,6 +1647,12 @@ int closedir(DIR *dir)
 		if (hontoh_dev_closedir(dir, &rc) == 1)
 			return rc;
 	}
+	if (hontoh_assetfs_closedir) {
+		int rc = -1;
+
+		if (hontoh_assetfs_closedir(dir, &rc) == 1)
+			return rc;
+	}
 	vfs_lock();
 	sd = vfs_dir_get(dir);
 	if (!sd) {
@@ -1479,6 +1680,10 @@ void rewinddir(DIR *dir)
 {
 	if (hontoh_dev_rewinddir &&
 	    hontoh_dev_rewinddir(dir) == 1)
+		return;
+
+	if (hontoh_assetfs_rewinddir &&
+	    hontoh_assetfs_rewinddir(dir) == 1)
 		return;
 
 	vfs_lock();

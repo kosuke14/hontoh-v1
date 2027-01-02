@@ -79,7 +79,9 @@ static inline void x1600_wr32(uint32_t phys, uint32_t v)
 #define X1600_GATE_UART0    14u
 #define X1600_GATE_UART1    15u
 #define X1600_GATE_UART2    16u
+#define X1600_GATE_TCU      18u  /* watchdog/timer unit (clk-x1600.c) */
 #define X1600_GATE_OST      20u  /* src: ext (24 MHz) */
+#define X1600_GATE_RTC      27u
 #define X1600_GATE_UART3    48u  /* CLKGR1 bit 16 */
 #define X1600_GATE_INTC     58u  /* CLKGR1 bit 26 */
 

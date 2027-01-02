@@ -194,3 +194,29 @@ support); `pread` is lseek-based (not atomic); no subnormal-exact strtod.
    flags via the cross g++ and re-inventory (libstdc++/libgcc questions).
 8. **VFS extensions**: rewinddir, console fds 0/1/2, fcntl(F_GETFL),
    fdopendir/dirfd, f_utime.
+
+## Update: full bare-metal player links (all agents merged)
+
+`make -f rtos/player/Makefile all` now links the complete player with **zero
+undefined symbols**: 16.99 MB text, 56 KB data, 15.33 MB bss; heap
+`_heap_start=0x82de1200 .. _heap_end=0x83a00000` (~12.3 MB).  The earlier
+"does not link yet" sections above are retained as the audit history; the
+follow-up work landed:
+
+- lwIP 2.2.1 TCP/IP stack with µITRON `sys_arch`, netif ops and POSIX sockets
+  (`rtos/docs/NETWORK.md`).
+- mbedTLS 3.6.8 LTS behind the OpenSSL-subset shim + embedded CA bundle
+  (`rtos/docs/TLS.md`), replacing the dlopen'd libssl/libcrypto.
+- SFC NAND read driver + HONTOHAS1 asset archive mounted at `/usr/resource`
+  (`rtos/docs/ASSETS.md`), supplying fonts/languages/themes from NAND.
+- Stage-1 loader + rootfs archive packaging (`rtos/docs/BOOT.md`,
+  `rtos/loader/`, `rtos/scripts/mk_rtos_rootfs.sh`).
+- Native IPC (pipe/eventfd/poll), virtual `/dev`/`/sys`/`/proc` + ioctls,
+  `/dev/mem` physical mapping, double-page virtual framebuffer, RTC clock,
+  TCU watchdog reset, two-page display flush, gzip uImage tooling.
+- Gearboy C++ (40 sources) linked with the native minimal C++ runtime/STL.
+
+Still hardware-dependent/partial: Wi-Fi/BT/USB controller drivers, Apple
+Music GrandSlam fingerprint behaviour under mbedTLS, and on-device validation
+of all X1600E peripheral drivers.  A hardware-less QEMU Malta foundation run
+passes 13/13 selftests.

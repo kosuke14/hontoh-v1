@@ -6,6 +6,14 @@
 
 #include "src/system/core/lang.h"
 
+#ifdef HONTOH_RTOS
+// The bare-metal image has no libssl.so to dlopen: the OpenSSL subset used
+// here is provided by the linked-in mbedTLS shim (rtos/src/net/
+// openssl_mbedtls_shim.c), bound below member by member.  Host/Linux builds
+// keep the dlopen path untouched.
+#include "openssl_mbedtls_shim.h"
+#endif
+
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
@@ -100,8 +108,10 @@ struct openssl_api {
 };
 
 static struct openssl_api api;
+#ifndef HONTOH_RTOS
 static void *lib_ssl;
 static void *lib_crypto;
+#endif
 
 static enum { LOAD_UNTRIED, LOAD_OK, LOAD_FAILED } load_state = LOAD_UNTRIED;
 static pthread_mutex_t load_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -184,6 +194,7 @@ static int relaxed_verify_cb(int preverify_ok, X509_STORE_CTX *ctx) {
 // Loading
 // ---------------------------------------------------------------------------
 
+#ifndef HONTOH_RTOS
 // dlsym with a complaint, so a rootfs with a differently-built OpenSSL fails
 // with a name rather than a mystery.
 static bool bind_symbol(void *lib, const char *name, void *slot) {
@@ -200,7 +211,55 @@ static bool bind_symbol(void *lib, const char *name, void *slot) {
 	if (!bind_symbol((lib), #name, &api.name)) {                                                             \
 		return false;                                                                                        \
 	}
+#endif /* !HONTOH_RTOS */
 
+#ifdef HONTOH_RTOS
+// Bare-metal: the mbedTLS-backed OpenSSL shim is linked into the image, so
+// "loading" is one init call and a member-by-member bind of the same table
+// the dlopen path fills on a host.  Every shim function has the signature
+// tls.c expects (openssl_mbedtls_shim.h restates them against the same
+// opaque struct tags declared below).
+static bool load_symbols(void) {
+	if (hontoh_shim_init() != 0) {
+		fprintf(stderr, "tls: mbedTLS shim init failed; https unavailable\n");
+		return false;
+	}
+
+	api.TLS_client_method = hontoh_shim_TLS_client_method;
+	api.SSL_CTX_new = hontoh_shim_SSL_CTX_new;
+	api.SSL_CTX_free = hontoh_shim_SSL_CTX_free;
+	api.SSL_CTX_set_verify = hontoh_shim_SSL_CTX_set_verify;
+	api.SSL_CTX_load_verify_locations = hontoh_shim_SSL_CTX_load_verify_locations;
+	api.SSL_CTX_set_default_verify_paths = hontoh_shim_SSL_CTX_set_default_verify_paths;
+	api.SSL_CTX_ctrl = hontoh_shim_SSL_CTX_ctrl;
+	api.SSL_CTX_set_cipher_list = hontoh_shim_SSL_CTX_set_cipher_list;
+	api.SSL_CTX_set_ciphersuites = hontoh_shim_SSL_CTX_set_ciphersuites;
+
+	api.SSL_new = hontoh_shim_SSL_new;
+	api.SSL_free = hontoh_shim_SSL_free;
+	api.SSL_set_verify = hontoh_shim_SSL_set_verify;
+	api.SSL_set_fd = hontoh_shim_SSL_set_fd;
+	api.SSL_ctrl = hontoh_shim_SSL_ctrl;
+	api.SSL_set1_host = hontoh_shim_SSL_set1_host;
+	api.SSL_connect = hontoh_shim_SSL_connect;
+	api.SSL_read = hontoh_shim_SSL_read;
+	api.SSL_write = hontoh_shim_SSL_write;
+	api.SSL_shutdown = hontoh_shim_SSL_shutdown;
+	api.SSL_get_error = hontoh_shim_SSL_get_error;
+	api.SSL_get_verify_result = hontoh_shim_SSL_get_verify_result;
+
+	api.ERR_get_error = hontoh_shim_ERR_get_error;
+	api.ERR_error_string_n = hontoh_shim_ERR_error_string_n;
+	api.X509_verify_cert_error_string = hontoh_shim_X509_verify_cert_error_string;
+	api.X509_STORE_CTX_get_error = hontoh_shim_X509_STORE_CTX_get_error;
+	api.X509_STORE_CTX_set_error = hontoh_shim_X509_STORE_CTX_set_error;
+
+	// For the log line: the shim always answers, no optional dlsym here.
+	api.OpenSSL_version = hontoh_shim_OpenSSL_version;
+
+	return true;
+}
+#else  /* !HONTOH_RTOS */
 static bool load_symbols(void) {
 	// The target has 1.1; a development host may have 3. The subset used here
 	// is identical in both, so take whichever answers.
@@ -254,6 +313,7 @@ static bool load_symbols(void) {
 
 	return true;
 }
+#endif /* HONTOH_RTOS */
 
 #undef BIND
 
@@ -290,6 +350,18 @@ static bool load_ca(SSL_CTX *ctx) {
 			return true;
 		}
 	}
+
+#ifdef HONTOH_RTOS
+	// The image itself carries the bundle: rtos/src/net/ca_bundle.c embeds
+	// sonix-packer's /etc/ssl/cert.pem (Mozilla store) as .rodata, so HTTPS
+	// verification works with no rootfs and no card.  The lookups above
+	// still win -- a configured or card bundle can be refreshed without
+	// reflashing, the embedded one cannot.
+	if (hontoh_shim_SSL_CTX_load_embedded_ca(ctx) == 1) {
+		snprintf(ca_source, sizeof(ca_source), "embedded cert.pem");
+		return true;
+	}
+#endif
 
 	// This OpenSSL's own OPENSSLDIR is "/etc/ssl", so these two are where it
 	// would look by itself. Naming them explicitly is not redundant: it lets

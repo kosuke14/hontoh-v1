@@ -138,6 +138,7 @@ enum dev_kind {
 	K_I2C,
 	K_MMC,		/* raw card block device (read-only)        */
 	K_WATCHDOG,
+	K_MEM,		/* /dev/mem: physical MMIO/RAM mapping      */
 };
 
 struct dev_node {
@@ -154,6 +155,12 @@ struct dev_node {
 /* ---- generated text --------------------------------------------------------- */
 
 #define DEV_FB_BYTES (HONTOH_SCREEN_WIDTH * HONTOH_SCREEN_HEIGHT * 2u)	/* 150 KB */
+#define DEV_FB_PAGES 2u
+#define DEV_FB_PAGES_BYTES (DEV_FB_BYTES * DEV_FB_PAGES)
+
+/* Two RGB565 pages for LVGL direct-mode double buffering; FBIOPAN_DISPLAY
+ * streams the selected page to the panel. */
+static uint8_t g_fb_pages[DEV_FB_PAGES_BYTES] __attribute__((aligned(16)));
 
 static long g_max_brightness = 101;	/* stock pwm_backlight max_brightness  */
 static long g_brightness_raw = 101;	/* last value written to the node      */
@@ -734,6 +741,7 @@ static const struct dev_node g_nodes[] = {
 	{ "/dev/urandom", K_URANDOM, 0, NULL, NULL, NULL, 0, DEVNUM(1, 8) },
 	{ "/dev/random", K_URANDOM, 0, NULL, NULL, NULL, 0, DEVNUM(1, 8) },
 	{ "/dev/watchdog", K_WATCHDOG, 1, NULL, NULL, NULL, 0, DEVNUM(10, 130) },
+	{ "/dev/mem", K_MEM, 1, NULL, NULL, NULL, 0, DEVNUM(1, 1) },
 	{ "/dev/i2c-0", K_I2C, 1, NULL, NULL, NULL, 0, DEVNUM(89, 0) },
 	{ "/dev/mmcblk0", K_MMC, 0, NULL, NULL, NULL, 0, DEVNUM(179, 0) },
 	{ "/dev/mmcblk0p1", K_MMC, 0, NULL, NULL, NULL, 1, DEVNUM(179, 1) },
@@ -1268,7 +1276,7 @@ static int ioctl_fb(int fd, unsigned long req, void *arg)
 
 		memset(&fix, 0, sizeof(fix));
 		strcpy(fix.id, "st7789");
-		fix.smem_len = DEV_FB_BYTES;
+		fix.smem_len = DEV_FB_PAGES_BYTES;
 		fix.type = FB_TYPE_PACKED_PIXELS;
 		fix.visual = FB_VISUAL_TRUECOLOR;
 		fix.xpanstep = 0;
@@ -1311,6 +1319,10 @@ static int ioctl_fb(int fd, unsigned long req, void *arg)
 			in.xres_virtual = HONTOH_SCREEN_WIDTH;
 		if (in.yres_virtual == 0)
 			in.yres_virtual = HONTOH_SCREEN_HEIGHT;
+		if (in.yres_virtual < (uint32_t)HONTOH_SCREEN_HEIGHT)
+			in.yres_virtual = HONTOH_SCREEN_HEIGHT;
+		if (in.yres_virtual > (uint32_t)HONTOH_SCREEN_HEIGHT * DEV_FB_PAGES)
+			in.yres_virtual = (uint32_t)HONTOH_SCREEN_HEIGHT * DEV_FB_PAGES;
 		if (in.yoffset >= (uint32_t)in.yres_virtual)
 			in.yoffset = 0;
 		var = in;
@@ -1322,7 +1334,7 @@ static int ioctl_fb(int fd, unsigned long req, void *arg)
 			errno = EFAULT;
 			return -1;
 		}
-		fix.smem_start = (unsigned long)x1600_display_fb();
+		fix.smem_start = (unsigned long)g_fb_pages;
 		memcpy(arg, &fix, sizeof(fix));
 		return 0;
 	case FBIOPAN_DISPLAY: {
@@ -1336,14 +1348,15 @@ static int ioctl_fb(int fd, unsigned long req, void *arg)
 		if (var.yoffset >= (uint32_t)var.yres_virtual)
 			var.yoffset = 0;
 		display_ensure();
-		if (g_fb_dirty.empty) {
-			x1600_display_flush(NULL);	/* single page: full frame */
-		} else {
-			r.x = (uint16_t)g_fb_dirty.x1;
-			r.y = (uint16_t)g_fb_dirty.y1;
-			r.w = (uint16_t)(g_fb_dirty.x2 - g_fb_dirty.x1 + 1);
-			r.h = (uint16_t)(g_fb_dirty.y2 - g_fb_dirty.y1 + 1);
-			x1600_display_flush(&r);
+		{
+			unsigned page = (var.yoffset / HONTOH_SCREEN_HEIGHT) % DEV_FB_PAGES;
+			const uint16_t *src = (const uint16_t *)(g_fb_pages + page * DEV_FB_BYTES);
+
+			/* Full-page stream: LVGL direct mode renders into the
+			 * off-screen page and asks for a pan when the frame is
+			 * complete. */
+			(void)r;
+			x1600_display_flush_src(src, NULL);
 		}
 		g_fb_dirty.empty = 1;
 		g_fb_dirty.x2 = -1;
@@ -1359,11 +1372,12 @@ static int ioctl_fb(int fd, unsigned long req, void *arg)
 		if (!g_fb_dirty.empty) {
 			struct hontoh_rect r;
 
+			unsigned page = (var.yoffset / HONTOH_SCREEN_HEIGHT) % DEV_FB_PAGES;
 			r.x = (uint16_t)g_fb_dirty.x1;
 			r.y = (uint16_t)g_fb_dirty.y1;
 			r.w = (uint16_t)(g_fb_dirty.x2 - g_fb_dirty.x1 + 1);
 			r.h = (uint16_t)(g_fb_dirty.y2 - g_fb_dirty.y1 + 1);
-			x1600_display_flush(&r);
+			x1600_display_flush_src((const uint16_t *)(g_fb_pages + page * DEV_FB_BYTES), &r);
 			g_fb_dirty.empty = 1;
 			g_fb_dirty.x2 = -1;
 			g_fb_dirty.y2 = -1;
@@ -1852,27 +1866,44 @@ int fcntl(int fd, int cmd, ...)
  * that one-line consult is added there; kept exported so the fix is a
  * three-line change, not a redesign.
  */
-void *hontoh_dev_mmap(int fd, size_t length)
+void *hontoh_dev_mmap(int fd, size_t length, uint32_t offset)
 {
 	struct dev_fd *d;
 
 	if (fd < DEV_FD_BASE || fd >= DEV_FD_BASE + DEV_FD_MAX)
 		return MAP_FAILED;
 	d = &g_devfd[fd - DEV_FD_BASE];
-	if (!d->used || d->kind != K_FB)
+	if (!d->used)
 		return MAP_FAILED;
-	if (length == 0 || length > DEV_FB_BYTES) {
+	if (d->kind == K_MEM) {
+		/* Physical memory window: the X1600 MMIO map is reachable
+		 * uncached through kseg1 (0xA0000000 | phys). */
+		if (length == 0 || offset >= 0x20000000u ||
+		    (offset & 0xFFFu) != 0) {
+			errno = EINVAL;
+			return MAP_FAILED;
+		}
+		return (void *)(uintptr_t)(0xA0000000u | offset);
+	}
+	if (d->kind != K_FB || offset != 0)
+		return MAP_FAILED;
+	if (length == 0 || length > DEV_FB_PAGES_BYTES) {
 		errno = ENODEV;
 		return MAP_FAILED;
 	}
 	display_ensure();
-	return (void *)x1600_display_fb();
+	return (void *)g_fb_pages;
 }
 
 int hontoh_dev_munmap(void *addr, size_t length)
 {
+	uintptr_t a = (uintptr_t)addr;
+
 	(void)length;
-	if (addr == (void *)x1600_display_fb())
+	if (addr == (void *)g_fb_pages || addr == (void *)x1600_display_fb())
+		return 0;
+	/* /dev/mem kseg1 window: no page tables, nothing to release. */
+	if (a >= 0xA0000000u && a < 0xC0000000u)
 		return 0;
 	errno = EINVAL;
 	return -1;
@@ -2093,14 +2124,14 @@ static ssize_t dev_read_inner(int fd, void *buf, size_t count)
 		errno = EISDIR;
 		return -1;
 	case K_FB: {
-		uint16_t *fb = x1600_display_fb();
+		uint8_t *fb = g_fb_pages;
 		size_t n = count;
 
-		if (d->pos >= (int64_t)DEV_FB_BYTES)
+		if (d->pos >= (int64_t)DEV_FB_PAGES_BYTES)
 			return 0;
-		if ((uint64_t)d->pos + n > DEV_FB_BYTES)
-			n = DEV_FB_BYTES - (size_t)d->pos;
-		memcpy(buf, (uint8_t *)fb + d->pos, n);
+		if ((uint64_t)d->pos + n > DEV_FB_PAGES_BYTES)
+			n = DEV_FB_PAGES_BYTES - (size_t)d->pos;
+		memcpy(buf, fb + d->pos, n);
 		d->pos += (int64_t)n;
 		return (ssize_t)n;
 	}
@@ -2145,15 +2176,17 @@ static ssize_t dev_write_inner(int fd, const void *buf, size_t count)
 	}
 	switch (d->kind) {
 	case K_FB: {
-		uint16_t *fb = x1600_display_fb();
+		uint8_t *fb = g_fb_pages;
 		size_t n = count;
 
-		if (d->pos >= (int64_t)DEV_FB_BYTES)
+		if (d->pos >= (int64_t)DEV_FB_PAGES_BYTES)
 			return 0;
-		if ((uint64_t)d->pos + n > DEV_FB_BYTES)
-			n = DEV_FB_BYTES - (size_t)d->pos;
-		memcpy((uint8_t *)fb + d->pos, buf, n);
-		fb_dirty_add((size_t)d->pos, (size_t)d->pos + n);
+		if ((uint64_t)d->pos + n > DEV_FB_PAGES_BYTES)
+			n = DEV_FB_PAGES_BYTES - (size_t)d->pos;
+		memcpy(fb + d->pos, buf, n);
+		if (d->pos < (int64_t)DEV_FB_BYTES)
+			fb_dirty_add((size_t)d->pos,
+				     (size_t)d->pos + n < DEV_FB_BYTES ? (size_t)d->pos + n : DEV_FB_BYTES);
 		d->pos += (int64_t)n;
 		return (ssize_t)n;
 	}
@@ -2414,7 +2447,7 @@ int hontoh_dev_lseek(int fd, off_t offset, int whence, off_t *out)
 			    x1600_sd_get_info(0, &info) == 0 && info.present)
 				base = (int64_t)info.capacity_blocks * 512;
 		} else if (whence == SEEK_END) {
-			base = DEV_FB_BYTES;
+			base = DEV_FB_PAGES_BYTES;
 		}
 		switch (whence) {
 		case SEEK_SET: base = 0; break;
@@ -2496,7 +2529,7 @@ int hontoh_dev_fstat(int fd, struct stat *st)
 		switch (d->kind) {
 		case K_FB:
 			st->st_mode = S_IFCHR | 0600;
-			st->st_size = DEV_FB_BYTES;
+			st->st_size = DEV_FB_PAGES_BYTES;
 			break;
 		case K_MMC: {
 			struct hontoh_sdcard_info info;

@@ -114,6 +114,9 @@ APP_CPPFLAGS := -DLV_CONF_INCLUDE_SIMPLE=1 -DGB_CORE=1 \
 		$(APP_INC) \
 		-include $(KERNEL)/compat/tron_prec.h \
 		-include $(KERNEL)/compat/tron_time.h
+# The OpenSSL-API shim header (openssl_mbedtls_shim.h) lives with its
+# sources; src/system/net/tls.c includes it under HONTOH_RTOS.
+APP_CPPFLAGS += -I$(RTOS)/src/net
 
 # The vendored E-AC-3 decoder keeps its own include roots (FFmpeg compat
 # headers shadow generic names), exactly as in sonix-player/Makefile.
@@ -184,6 +187,53 @@ RTOS_OBJS   := $(patsubst $(RTOS)/src/%.c,$(BUILD)/rtos/src/%.o,$(filter $(RTOS)
 # Bare-metal POSIX/libc glue (this directory).
 GLUE_SRCS := $(sort $(wildcard $(RTOS)/player/glue_*.c))
 
+# Vendored mbedTLS 3.6.8 LTS (Apache-2.0, rtos/third_party/mbedtls; see
+# rtos/docs/TLS.md): the TLS library behind the OpenSSL-API shim.  Every
+# library/*.c is compiled; disabled features compile to empty objects and
+# --gc-sections drops what the image does not reach.  The config lives at
+# third_party/mbedtls/include/mbedtls/mbedtls_config.h (replaces upstream's).
+MBEDTLS_SRCS_C := $(sort $(wildcard $(RTOS)/third_party/mbedtls/library/*.c))
+MBEDTLS_OBJS   := $(patsubst $(RTOS)/third_party/mbedtls/library/%.c,\
+		  $(BUILD)/rtos/third_party/mbedtls/library/%.o,$(MBEDTLS_SRCS_C))
+# kernel/compat shadows <pthread.h> (MBEDTLS_THREADING_PTHREAD): the pthread
+# that exists in this image is the µITRON shim, so the library must compile
+# against it exactly like the app does.  -D_BITS_PTHREADTYPES_COMMON_H is
+# tron_prec.h's guard (it stops the sysroot glibc headers from defining
+# their own pthread types first); the -D form avoids forcing a header into
+# third-party translation units.
+MBEDTLS_INC    := -I$(KERNEL)/compat -D_BITS_PTHREADTYPES_COMMON_H=1 \
+		  -I$(RTOS)/third_party/mbedtls/include
+
+# The OpenSSL-subset shim (mbedTLS-backed, used by src/system/net/tls.c
+# under HONTOH_RTOS) plus its entropy source and the generated CA bundle.
+# Explicit per-file list, NOT a wildcard: rtos/src/net may also carry other
+# agents' files (e.g. the lwIP net_stack.c) that are built elsewhere.
+TLS_SHIM_SRCS_C := $(RTOS)/src/net/openssl_mbedtls_shim.c \
+		   $(RTOS)/src/net/hontoh_entropy.c \
+		   $(RTOS)/src/net/ca_bundle.c
+TLS_SHIM_OBJS   := $(patsubst $(RTOS)/src/net/%.c,\
+		   $(BUILD)/rtos/src/net/%.o,$(TLS_SHIM_SRCS_C))
+
+# Vendored lwIP 2.2.1 (BSD-3, third_party/lwip; the Hontoh port lives in
+# third_party/lwip/port).  NO_SYS=0 over the µITRON kernel: one tcpip
+# task, sockets via the POSIX glue in player/glue_net.c, the netif
+# contract in include/hontoh/netif.h + src/net/net_stack.c.  apps/ and
+# the PPP/6LoWPAN netifs are vendored but not built (see docs/NETWORK.md).
+LWIP_DIR  := $(RTOS)/third_party/lwip
+LWIP_INC  := -I$(LWIP_DIR)/src/include -I$(LWIP_DIR)/port
+LWIP_SRCS := $(shell find $(LWIP_DIR)/src -name '*.c' \
+	      -not -path '$(LWIP_DIR)/src/apps/*' \
+	      -not -path '$(LWIP_DIR)/src/netif/ppp/*' \
+	      -not -name 'lowpan6*.c' -not -name 'bridgeif*.c' \
+	      -not -name 'zepif.c' -not -name 'slipif.c')
+LWIP_OBJS := $(patsubst $(LWIP_DIR)/src/%.c,$(BUILD)/lwip/src/%.o,$(LWIP_SRCS))
+
+# The µITRON sys_arch layer (sem/mbox/mutex/thread/protect over tk_*).
+LWIP_SYSARCH_OBJ := $(BUILD)/lwip/port/sys_arch.o
+
+# lwIP stack bring-up / netif glue (lwIP headers needed; player-only).
+NET_STACK_OBJ := $(BUILD)/rtos/src/net/net_stack.o
+
 SRCS_S := $(RTOS)/src/startup.S $(RTOS)/src/vector.S
 
 # --- objects ---------------------------------------------------------------
@@ -197,7 +247,8 @@ OBJS_S      := $(patsubst $(RTOS)/src/%.S,$(BUILD)/src/%.o,$(SRCS_S))
 GB_OBJS     := $(patsubst $(PLAYER)/src/%.cpp,$(BUILD)/gb/%.o,$(GB_SRCS)) \
 	       $(BUILD)/gb/cxx_runtime.o $(BUILD)/gb/cxx_wrap.o
 
-OBJS := $(OBJS_S) $(KERNEL_OBJS) $(RTOS_OBJS) $(GLUE_OBJS) \
+OBJS := $(OBJS_S) $(KERNEL_OBJS) $(RTOS_OBJS) $(NET_STACK_OBJ) $(GLUE_OBJS) \
+	$(MBEDTLS_OBJS) $(TLS_SHIM_OBJS) $(LWIP_OBJS) $(LWIP_SYSARCH_OBJ) \
 	$(APP_OBJS) $(EC3_OBJS) $(LVGL_OBJS) $(GB_OBJS)
 
 # Static libraries prebuilt for the mipsel target (Linux/glibc hosts; the
@@ -249,6 +300,8 @@ count:
 	@echo "kernel: $(words $(KERNEL_OBJS))"
 	@echo "rtos  : $(words $(RTOS_OBJS))"
 	@echo "glue  : $(words $(GLUE_OBJS))"
+	@echo "lwip  : $(words $(LWIP_OBJS)) + sys_arch"
+	@echo "mbedtls: $(words $(MBEDTLS_OBJS)) + shim $(words $(TLS_SHIM_OBJS))"
 
 $(STREAMKEYS_KEY_H):
 	@mkdir -p $(dir $@)
@@ -293,6 +346,53 @@ $(BUILD)/kernel/boards/%.o: $(KERNEL)/boards/%.c
 $(BUILD)/rtos/src/%.o: $(RTOS)/src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(RTOS_INC) -c $< -o $@
+
+# Vendored mbedTLS: only its own include root (config at
+# include/mbedtls/mbedtls_config.h); no RTOS headers needed.
+$(BUILD)/rtos/third_party/mbedtls/library/%.o: $(RTOS)/third_party/mbedtls/library/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) -c $< -o $@
+
+# Vendored lwIP: its own include root + the Hontoh port (lwipopts.h,
+# arch/*, sys_arch.c).  Objects rebuild when the config changes.
+$(BUILD)/lwip/src/%.o: $(LWIP_DIR)/src/%.c $(LWIP_DIR)/port/lwipopts.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(LWIP_INC) -c $< -o $@
+
+# sys_arch.c talks to the µITRON kernel and the OST, like the port files.
+$(LWIP_SYSARCH_OBJ): $(LWIP_DIR)/port/sys_arch.c $(LWIP_DIR)/port/lwipopts.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(KERNEL_INC) -I$(RTOS)/include $(LWIP_INC) -c $< -o $@
+
+# lwIP netif/stack glue (explicit rule: needs the lwIP include roots,
+# which must NOT leak into the generic rtos/player compile flags).
+$(NET_STACK_OBJ): $(RTOS)/src/net/net_stack.c $(LWIP_DIR)/port/lwipopts.h \
+		  $(RTOS)/include/hontoh/netif.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(RTOS_INC) $(LWIP_INC) -c $< -o $@
+
+# glue_net.c wraps the lwIP socket API; same lwIP include roots, glue
+# otherwise built like the rest of the glue (explicit rule so the lwIP
+# -I paths stay off every other glue file).
+$(BUILD)/glue/glue_net.o: $(RTOS)/player/glue_net.c $(LWIP_DIR)/port/lwipopts.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(APP_CPPFLAGS) $(LWIP_INC) -c $< -o $@
+
+# OpenSSL-API shim + entropy + CA bundle.  Explicit rules (not a net/%
+# pattern) so other agents' files in rtos/src/net keep their own build path.
+# APP_CPPFLAGS (like the glue objects) so <pthread.h> resolves to the
+# kernel compat shim, exactly as it does for src/system/net/tls.c.
+$(BUILD)/rtos/src/net/openssl_mbedtls_shim.o: $(RTOS)/src/net/openssl_mbedtls_shim.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(APP_CPPFLAGS) $(MBEDTLS_INC) -c $< -o $@
+
+$(BUILD)/rtos/src/net/hontoh_entropy.o: $(RTOS)/src/net/hontoh_entropy.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(APP_CPPFLAGS) $(MBEDTLS_INC) -c $< -o $@
+
+$(BUILD)/rtos/src/net/ca_bundle.o: $(RTOS)/src/net/ca_bundle.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(APP_CPPFLAGS) -c $< -o $@
 
 $(BUILD)/rtos/third_party/%.o: $(RTOS)/third_party/%.c
 	@mkdir -p $(dir $@)

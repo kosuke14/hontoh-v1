@@ -20,6 +20,8 @@ uint32_t x1600_display_stride_px(void);
 
 /* Push a dirty rectangle (NULL = full screen) to the panel. */
 void x1600_display_flush(const struct hontoh_rect *r);
+/* Push a rectangle from an external RGB565 buffer of the panel geometry. */
+void x1600_display_flush_src(const uint16_t *fb, const struct hontoh_rect *r);
 
 /* 0 off .. 100 full */
 void x1600_display_set_backlight(uint8_t percent);

@@ -1,0 +1,187 @@
+/*
+ * Hontoh RTOS stage-1 boot loader (X1600E).
+ *
+ * Stored uncompressed (~100 KB) in the kernel slot, loaded by U-Boot at
+ * 0x80F00000.  The uImage payload begins with a 128-byte position-independent
+ * trampoline that copies the rest of this loader to 0x83800000 and jumps
+ * there; the loader then reads the gzip-compressed full player from the
+ * HONTOHAS1 archive in NAND, inflates it to 0x80F00000, flushes caches and
+ * jumps to the player entry.
+ */
+#include "hontoh/platform.h"
+#include "hontoh/assetfs.h"
+#include "hontoh/nand.h"
+
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <errno.h>
+
+#define PLAYER_ENTRY   0x80F00000u
+#define PLAYER_MAX     (48u * 1024u * 1024u)
+#define GZ_IN_BASE     0x83000000u
+#define GZ_IN_MAX      (8u * 1024u * 1024u)
+#define PLAYER_PATH    "/usr/resource/.boot/player.gz"
+
+extern size_t tinfl_decompress_mem_to_mem(void *out, size_t out_len,
+                                          const void *src, size_t src_len,
+                                          int flags);
+
+static void puts_raw(const char *s)
+{
+    while (*s)
+        x1600_uart_putc(*s++);
+}
+
+static void put_hex(uint32_t v)
+{
+    static const char hex[] = "0123456789abcdef";
+    char b[11];
+    b[0] = '0'; b[1] = 'x';
+    for (int i = 0; i < 8; i++)
+        b[2 + i] = hex[(v >> (28 - 4 * i)) & 0xf];
+    b[10] = 0;
+    puts_raw(b);
+}
+
+static void fail(const char *msg, uint32_t code)
+{
+    puts_raw("stage1: FAIL ");
+    puts_raw(msg);
+    puts_raw(" ");
+    put_hex(code);
+    puts_raw("\n");
+    for (;;)
+        __asm__ volatile ("wait");
+}
+
+static uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Flush data cache and invalidate instruction cache over [start, start+len)
+ * so freshly decompressed code at 0x80F00000 is coherent with the caches. */
+static void flush_icache_range(uint32_t start, uint32_t len)
+{
+    uint32_t a;
+
+    for (a = start & ~31u; a < start + len; a += 32)
+        __asm__ volatile ("cache 0x15, 0(%0)" :: "r"(a)); /* Hit WB Inv D */
+    __asm__ volatile ("sync");
+    for (a = start & ~31u; a < start + len; a += 32)
+        __asm__ volatile ("cache 0x10, 0(%0)" :: "r"(a)); /* Hit Invalidate I */
+    __asm__ volatile ("sync" ::: "memory");
+}
+
+void __assert_fail(const char *expr, const char *file, int line, const char *func)
+{
+    (void)func;
+    puts_raw("stage1: assert ");
+    puts_raw(expr ? expr : "?");
+    puts_raw(" at ");
+    puts_raw(file ? file : "?");
+    puts_raw(":");
+    put_hex((uint32_t)line);
+    puts_raw("\n");
+    for (;;)
+        __asm__ volatile ("wait");
+}
+
+int main(void)
+{
+    int fd = -1;
+    off_t end = 0;
+    uint8_t *in = (uint8_t *)(uintptr_t)GZ_IN_BASE;
+    const uint8_t *p;
+    size_t gz_len, hdr, isize;
+
+    x1600_platform_early_init();
+    x1600_uart_early_init();
+    puts_raw("\nHontoh RTOS stage-1 loader\n");
+
+    if (hontoh_assetfs_init() != 0) {
+        puts_raw("stage1: asset archive not found (NAND id ");
+        put_hex(x1600_nand_id());
+        puts_raw(")\n");
+        fail("assetfs", 1);
+    }
+    puts_raw("stage1: NAND ");
+    puts_raw(x1600_nand_name());
+    puts_raw(", archive at ");
+    put_hex(hontoh_assetfs_get_base());
+    puts_raw("\n");
+
+    if (hontoh_assetfs_open(PLAYER_PATH, 0 /* O_RDONLY */, &fd) != 1)
+        fail("open player archive entry", (uint32_t)(int32_t)errno);
+    if (hontoh_assetfs_lseek(fd, 0, 2 /* SEEK_END */, &end) != 1 ||
+        end <= 0 || (uint32_t)end > GZ_IN_MAX)
+        fail("player image size", (uint32_t)end);
+    if (hontoh_assetfs_lseek(fd, 0, 0 /* SEEK_SET */, &end) != 1)
+        fail("rewind", 0);
+
+    gz_len = 0;
+    while (gz_len < (size_t)end) {
+        ssize_t n = 0;
+        /* read up to 64KB at a time through the asset hook */
+        extern int hontoh_assetfs_read(int fd, void *buf, size_t count, ssize_t *out);
+        uint32_t chunk = (uint32_t)((size_t)end - gz_len);
+        if (chunk > 65536u)
+            chunk = 65536u;
+        if (hontoh_assetfs_read(fd, in + gz_len, chunk, &n) != 1 || n <= 0)
+            fail("read player image", (uint32_t)gz_len);
+        gz_len += (size_t)n;
+    }
+    {
+        int rc = 0;
+        (void)hontoh_assetfs_close(fd, &rc);
+    }
+
+    if (gz_len < 18 || in[0] != 0x1f || in[1] != 0x8b || in[2] != 8)
+        fail("not a gzip stream", (uint32_t)gz_len);
+    {
+        uint8_t flg = in[3];
+        hdr = 10;
+        if (flg & 4) {           /* FEXTRA */
+            if (hdr + 2 > gz_len)
+                fail("gzip header", 0);
+            hdr += 2 + ((size_t)in[hdr] | ((size_t)in[hdr + 1] << 8));
+        }
+        if (flg & 8) {           /* FNAME */
+            while (hdr < gz_len && in[hdr]) hdr++;
+            hdr++;
+        }
+        if (flg & 16) {          /* FCOMMENT */
+            while (hdr < gz_len && in[hdr]) hdr++;
+            hdr++;
+        }
+        if (flg & 2) hdr += 2;   /* FHCRC */
+        if (hdr + 8 >= gz_len)
+            fail("gzip header end", (uint32_t)hdr);
+    }
+    isize = rd32(in + gz_len - 4);
+    if (isize < 1024u * 1024u || isize > PLAYER_MAX)
+        fail("uncompressed size", (uint32_t)isize);
+    puts_raw("stage1: inflating ");
+    put_hex((uint32_t)gz_len);
+    puts_raw(" -> ");
+    put_hex((uint32_t)isize);
+    puts_raw("\n");
+
+    p = in + hdr;
+    {
+        size_t out = tinfl_decompress_mem_to_mem((void *)(uintptr_t)PLAYER_ENTRY,
+                                                 isize, p, gz_len - hdr - 8, 0);
+        if (out != isize)
+            fail("inflate failed", (uint32_t)out);
+    }
+    flush_icache_range(PLAYER_ENTRY, (uint32_t)isize);
+    puts_raw("stage1: jumping to player\n");
+    {
+        void (*entry)(void) = (void (*)(void))(uintptr_t)PLAYER_ENTRY;
+        entry();
+    }
+    fail("player returned", 0);
+    return 0;
+}

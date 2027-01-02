@@ -21,18 +21,40 @@
 #include <sys/time.h>
 
 #include "hontoh/platform.h"
+#include "hontoh/rtc.h"
 #include "tron/tron.h"
 
-/* Wall-clock base: 2027-01-01 00:00:00 UTC, the get_fattime() epoch. */
+/* Fallback wall-clock base: 2027-01-01 00:00:00 UTC (FatFs epoch).  When the
+ * battery-backed RTC holds a plausible time it replaces this on first use. */
 #define WALL_BASE_S 1798761600ULL
 #define US_PER_S    1000000ULL
 
+static uint64_t g_wall_base_s = WALL_BASE_S;
+static uint64_t g_wall_base_us;
+static int g_wall_inited;
+
+static uint64_t wall_now_us(void)
+{
+	if (!g_wall_inited) {
+		uint32_t epoch;
+		g_wall_inited = 1;
+		if (hontoh_rtc_read(&epoch) == 0)
+			g_wall_base_s = epoch;
+		g_wall_base_us = x1600_ost_now_us();
+	}
+	return g_wall_base_s * US_PER_S + (x1600_ost_now_us() - g_wall_base_us);
+}
+
+void hontoh_time_set_epoch(time_t epoch)
+{
+	g_wall_inited = 1;
+	g_wall_base_s = (uint64_t)epoch;
+	g_wall_base_us = x1600_ost_now_us();
+	(void)hontoh_rtc_write((uint32_t)epoch);
+}
+
 /* ---- helpers ------------------------------------------------------------ */
 
-static uint64_t ost_s(void)
-{
-	return x1600_ost_now_us() / US_PER_S;
-}
 
 static int kernel_ready(void)
 {
@@ -115,7 +137,7 @@ int clock_gettime(clockid_t clk, struct timespec *ts)
 	case CLOCK_REALTIME:
 	case CLOCK_PROCESS_CPUTIME_ID:
 	case CLOCK_THREAD_CPUTIME_ID:
-		now = WALL_BASE_S + ost_s();
+		now = wall_now_us();
 		break;
 	case CLOCK_MONOTONIC:
 	case CLOCK_MONOTONIC_RAW:
@@ -143,7 +165,7 @@ int clock_getres(clockid_t clk, struct timespec *res)
 
 int gettimeofday(struct timeval *restrict tv, struct timezone *restrict tz)
 {
-	uint64_t now = WALL_BASE_S + ost_s();
+	uint64_t now = wall_now_us();
 
 	(void)tz;			/* struct timezone ignored, as POSIX allows */
 	if (tv) {
@@ -155,7 +177,7 @@ int gettimeofday(struct timeval *restrict tv, struct timezone *restrict tz)
 
 time_t time(time_t *out)
 {
-	time_t t = (time_t)(WALL_BASE_S + ost_s());
+	time_t t = (time_t)(wall_now_us() / US_PER_S);
 
 	if (out)
 		*out = t;

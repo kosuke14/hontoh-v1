@@ -138,3 +138,43 @@ cmp /tmp/stock-rebuilt.uImage /tmp/opencode/stockv1/xImage && echo identical
 `cmp` prints nothing (images identical) and `echo identical` runs.  The
 stock timestamp `0x6B1231A9` matters only for this comparison; RTOS builds
 keep `ih_time=0` so the packaged bytes never change between rebuilds.
+
+## Full-player boot: stage-1 loader + NAND asset archive
+
+The full player image is ~16 MB uncompressed and cannot be booted directly
+from the stock 8 MiB kernel slot (and U-Boot's default `bootm` gunzip limit
+is `CONFIG_SYS_BOOTM_LEN = 8 MiB`).  The firmware is therefore split in two:
+
+| Flash area | Content | Size |
+|---|---|---|
+| `kernel` slot (legacy uImage at `0x80F00000`) | Stage-1 loader (`rtos/loader/`, uncompressed) | ~32 KB |
+| `rootfs` partition (`0x900000` default base) | HONTOHAS1 archive: `/usr/resource/sonix/...` + `/usr/resource/.boot/player.gz` | ~26 MB (<40 MiB) |
+
+Boot flow:
+
+1. U-Boot copies the stage-1 uImage to `0x80F00000` and jumps there.
+   The payload starts with a 128-byte MIPS trampoline
+   (`rtos/tools/mk_stage1_image.py`) that copies the loader from
+   `0x80F00080` to `0x83800000` and jumps to it.
+2. The loader (`rtos/loader/stage1.c`) brings up the SFC NAND driver, mounts
+   the HONTOHAS1 archive (assetfs), reads `/usr/resource/.boot/player.gz`
+   into `0x83000000`, inflates it with miniz `tinfl` to `0x80F00000`
+   (16.3 MB), flushes D/I caches over the range and jumps to the player.
+3. The player's `main()` mounts the same archive at `/usr/resource` through
+   the VFS asset hooks, so fonts/languages/themes load from NAND with no
+   Linux rootfs (the archive can also coexist with a card at `/mnt/sd_0`).
+
+Build and package:
+
+```sh
+make -f rtos/player/Makefile all          # rtos/build-player/hontoh-player.bin
+rtos/scripts/mk_rtos_rootfs.sh            # rootfs.img (HONTOHAS1 + player.gz)
+make -C rtos/loader                       # stage1.uImage (kernel slot)
+rtos/scripts/mk_player_uimage.sh          # optional direct gzip uImage (8 MiB slot)
+```
+
+`mk_rtos_rootfs.sh` stages the stock V1 resource tree plus `.boot/player.gz`
+and calls `rtos/tools/mk_asset_image.py`; the resulting `rootfs.img` must be
+flashed with `nandwrite -p` (bad-block skipping) and the stage-1 `.uImage`
+into the active kernel slot.  The archive format and NAND assumptions are in
+`rtos/docs/ASSETS.md`.

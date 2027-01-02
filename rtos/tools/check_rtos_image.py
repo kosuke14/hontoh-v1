@@ -79,8 +79,23 @@ def check_uimage(path, buf, max_size, expect_load, expect_entry, failures):
     if len(buf) > max_size:
         fail("image %d bytes exceeds limit %d" % (len(buf), max_size), failures)
 
+    uncompressed = None
+    if ih_comp == 1:  # IH_COMP_GZIP
+        import gzip
+        try:
+            plain = gzip.decompress(data)
+            if not plain:
+                fail("gzipped payload decompresses to zero bytes", failures)
+            uncompressed = len(plain)
+        except Exception as exc:  # noqa: BLE001 - report any gzip failure
+            fail("gzipped payload does not decompress: %s" % exc, failures)
+    elif ih_comp != 0:
+        fail("unsupported ih_comp %d (expected 0 none or 1 gzip)" % ih_comp, failures)
+
     info = ("uImage name=%r os=%d arch=%d type=%d comp=%d payload=%d load=0x%08X entry=0x%08X"
             % (name, ih_os, ih_arch, ih_type, ih_comp, len(data), load, entry))
+    if uncompressed is not None:
+        info += " uncompressed=%d" % uncompressed
     return info
 
 
