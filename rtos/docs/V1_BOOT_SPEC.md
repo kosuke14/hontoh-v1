@@ -99,7 +99,7 @@ Disassembly of the actual V1 SPL (`/tmp/opencode/spl_v1.asm`, linked at
   fallback path programs UART2 at the same 3,000,000 baud
   (`UART_CONSOLE_BAUD` in `rtos/src/platform/x1600/uart.c`).
 
-### Hontoh 1.1.3 stage-1 layout (implemented)
+### Hontoh 1.1.4 stage-1 layout (implemented)
 
 | Item | Address |
 |---|---|
@@ -130,7 +130,7 @@ jump to `0x81000000`.
   `pack_rtos_upt.sh` (`RTOS_ROOTFS_PART_MAX`, default 25165824) enforce
   **<= 0x01800000 (24 MiB)** so the OTA succeeds into `rootfs2` as well.
   Compression (type-2 zlib entries, files <= 700 KiB) brings the current
-  archive to ~23.77 MB (23,769,616 bytes) — under the limit.
+  archive to ~23.77 MB (23,769,280 bytes) — under the limit.
 - Kernel slot size: 5 MiB (`0x500000`) each.  The stage-1 uImage is
   <= 1 MiB; the host check defaults to a conservative 4 MiB.
 
@@ -145,7 +145,7 @@ jump to `0x81000000`.
 - Stock V1 uImage: load=entry=`0x80F00000`, legacy uImage, os=Linux,
   arch=MIPS, type=kernel, comp=none.
 - V1 display: 2.0" 240x320 ST7789V on the X1600 DPU smart-LCD bus
-  (`SLCD_CFG = 0x00800140`: DBI type 001, WR_DP, TE_DP; stock pixel clock
+  (`SLCD_CFG = 0x01100140`: DBI type 010 (8080), TE anti-jitter, WR_DP, TE_DP; `DISP_COM = 0x62`: bits 5/6 set, IF_SEL=2, dither off; stock pixel clock
   clamps to ~5 MHz from MPLL; PA0-7 data, PA25 DC, PA26 WR, PA27 TE as
   device function; PA24 RD, PB04 CS, PB05 RST as GPIO; bldo1/bldo2 panel
   rails; PWM0 PC00 + PA22 backlight).
@@ -192,6 +192,30 @@ the main rootfs.
   white ST7789 splash before anything that can stall, so a boot failure
   is visible on the panel even when the archive or player never starts.
 
+## 1.1.4 fix — display controller register parity (black screen with backlight)
+
+Hardware test of 1.1.3 showed the white LED and backlight on but the
+panel black.  Re-checking stock `soc_fb.ko` disassembly and the working
+compas `soc_fb.c` showed two wrong register assumptions in 1.1.3:
+
+- **DBI type is 8080 type B, not 6800.** The panel module's lcdc_data
+  smart-type value 7 is translated by stock `jzfb_blank` to DBI type 010
+  (`DC_DBI_TYPE_B_8080`), and stock also sets TE anti-jitter (bit20).
+  Correct `SLCD_CFG` is **`0x01100140`**, not `0x00800140`.
+- **`DC_DISP_COM` must be `0x62`.** Stock `jzfb_blank` and compas
+  `soc_fb.c` both set bits 5 and 6, select IF_SEL=2 (SLCD) and keep
+  dither (bit4) off.  1.1.3 wrote `0x12` (bit4 set, bits 5/6 clear),
+  which leaves the SLCD bus inactive.
+
+1.1.4 now writes `DISP_COM = 0x62`, `SLCD_CFG = 0x01100140`, clears
+CPM_LPCDR bit26 as stock does for this panel, sets `DC_COM_CONFIG |= 0x30`
+and uses the stock interrupt-control/clear sequence (`INTC = 0x182`,
+clear the pending `DC_INT_FLAG` flags) instead of forcing `DC_CTRL` stop.
+Stage-1 also prints `stage1: display ok/FAIL` after UART init and retries
+the display initialisation once if the first attempt failed; panel rail
+failures now make `x1600_display_init()` fail instead of silently leaving
+the panel unpowered.
+
 ## 1.1.3 fixes
 
 - **Compressed asset reads respect EOF.** 1.1.2 added type-2 zlib assets,
@@ -202,7 +226,7 @@ the main rootfs.
   compressed files and covers an oversized read, EOF after it, and seeking
   back for a full read.
 - **Display parity with stock `soc_fb.ko` / `lcd_st7789_8080_8bit.ko`:**
-  `SLCD_CFG` now programs `0x00800140` (DBI type 001 + WR_DP + TE_DP)
+  `SLCD_CFG` now programs `0x00800140` (DBI type 001 + WR_DP + TE_DP; **wrong, corrected in 1.1.4**)
   instead of just `WR_DP`; pixel clock target lowered from 30 MHz to
   ~5 MHz (stock's divider clamps there); missing gamma+ byte `0x0E`
   restored; stage-1 panel rails are re-asserted when the player later
@@ -224,4 +248,4 @@ the main rootfs.
   stdio `dup2` redirection and 64 stdio slots support logging and
   FreeType's open font files; `/usr/resource/bt_name` added.
 - Player heap/stack grew: heap now `_end..0x83F00000`, stack
-  `0x83FF0000` (1 MiB). Archive is 23,769,616 bytes (104 entries).
+  `0x83FF0000` (1 MiB). Archive is 23,769,280 bytes (104 entries).

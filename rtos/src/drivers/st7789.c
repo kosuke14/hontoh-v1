@@ -154,14 +154,16 @@ static int display_ready;
 /* ---- Panel power-up -------------------------------------------------- */
 
 /* bldo1/bldo2 feed the panel (stock lcd_regulator_name/lcd_regulator_name1,
- * enabled by lcd_st7789_8080_8bit.ko).  Voltage/rail errors are ignored
- * until the power driver is integrated, per the milestone plan. */
-static void panel_power_on(void)
+ * enabled by lcd_st7789_8080_8bit.ko). */
+static int panel_power_on(void)
 {
-    (void)hontoh_power_regulator_set_voltage("bldo1", 3300u);
-    (void)hontoh_power_regulator_set_voltage("bldo2", 3300u);
-    (void)hontoh_power_regulator_enable("bldo1", 1);
-    (void)hontoh_power_regulator_enable("bldo2", 1);
+    int ret = 0;
+
+    ret |= hontoh_power_regulator_set_voltage("bldo1", 3300u);
+    ret |= hontoh_power_regulator_set_voltage("bldo2", 3300u);
+    ret |= hontoh_power_regulator_enable("bldo1", 1);
+    ret |= hontoh_power_regulator_enable("bldo2", 1);
+    return ret == 0 ? 0 : -1;
 }
 
 /* Reset pulse and bus idle levels, as lcd_st7789_8080_8bit_power_on does:
@@ -235,16 +237,15 @@ int x1600_display_init(void)
         /* Stage-1 already brought the panel up; re-assert the rails in
          * case the PMIC was not answering that early (I2C/PMIC settling
          * at cold boot).  Regulator writes are idempotent. */
-        panel_power_on();
+        (void)panel_power_on();
         return 0;
     }
 
-    /* Panel rails and backlight come up first; failures are tolerated
-     * until the power/backlight drivers are integrated (-1 ignored). */
-    panel_power_on();
+    if (panel_power_on() != 0)
+        return -1;
     (void)hontoh_backlight_init();
 
-    /* DPU smart-LCD engine: gates, ~5 MHz pixel clock, 6800 8-bit
+    /* DPU smart-LCD engine: gates, ~5 MHz pixel clock, 8080 8-bit
      * 565 mode, panel bus GPIOs (PA0-7 data, PA25 DC, PA26 WR, PA27 TE
      * as device function; PA24 RD, PB04 CS, PB05 RST as GPIOs). */
     ret = x1600_lcd_slcd_init();
@@ -253,7 +254,7 @@ int x1600_display_init(void)
 
     panel_reset();
     if (panel_send_table() != 0)
-        return -1;
+        return -2;
 
     /* Framebuffer starts black; push it so the panel shows a defined
      * picture (with the stock INVON setting, RAM 0x0000 renders black). */

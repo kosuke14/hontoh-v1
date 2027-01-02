@@ -43,8 +43,11 @@
 #define X1600_DPU_BASE          0x13050000u
 
 #define DPU_DC_CTRL             0x2000u /* display-channel control      */
+#define DPU_DC_ST               0x2004u /* display-channel status       */
 #define DPU_DC_CLR_ST           0x2008u /* W1C status                   */
-#define DPU_DC_INTC             0x200cu /* interrupt mask (1 = masked)  */
+#define DPU_DC_INTC             0x200cu /* interrupt control            */
+#define DPU_DC_INT_FLAG         0x2010u /* pending interrupt flags      */
+#define DPU_DC_COM_CFG          0x2014u /* common config; |= 0x30       */
 #define DPU_DC_DISP_COM         0x8000u /* display interface common cfg */
 #define DPU_DC_SLCD_CFG         0xA000u /* smart-lcd configuration      */
 #define DPU_DC_SLCD_WR_DUTY     0xA004u /* WR duty (data/command)       */
@@ -62,27 +65,25 @@
 #define SLCD_REG_FLAG_CMD       0x80000000u /* command   (DC low)       */
 #define SLCD_REG_CONTENT_MSK    0x00FFFFFFu
 
-/* DC_SLCD_CFG bits (fb_stage dpu_reg.h).  soc_fb.ko writes
- * 0x00800140 for this panel: DC_DBI_TYPE=001 (6800, bits[25:23]),
- * WR sample on posedge (bit8), TE polarity (bit6), 8-bit widths, CS by
- * GPIO (0x10000 stays 0), RDY/TE waits off. */
+/* DC_SLCD_CFG bits (fb_stage dpu_reg.h, stock jzfb_blank and compas
+ * soc_fb.c).  The V1 ST7789V panel is wired as 8080 type B, so the
+ * register value is 0x01100140: DC_DBI_TYPE=010 (8080, bits[25:23]),
+ * TE anti-jitter (bit20), WR sample on posedge (bit8), TE polarity
+ * (bit6), 565 data format, 8-bit widths, CS by GPIO (0x10000 stays 0),
+ * RDY/TE waits off. */
 #define SLCD_CFG_CWIDTH_MSK     0x00000007u /* command width (0 = 8b)   */
 #define SLCD_CFG_DWIDTH_MSK     0x00000038u /* data width    (0 = 8b)   */
 #define SLCD_CFG_TE_DP          0x00000040u /* TE sample polarity       */
 #define SLCD_CFG_WR_DP          0x00000100u /* WR sample on posedge     */
 #define SLCD_CFG_CS_EN          0x00010000u /* 1 = DPU drives CS (off)  */
-#define SLCD_CFG_DBI_6800       0x00800000u /* DC_DBI_TYPE = 001        */
+#define SLCD_CFG_TE_ANTI_JIT    0x00100000u /* TE anti-jitter (bit20)   */
+#define SLCD_CFG_DBI_8080       0x01000000u /* DC_DBI_TYPE = 010        */
 #define SLCD_CFG_FMT_EN         0x04000000u /* content = pixel (convert)*/
 
-/* DC_DISP_COM: bit4 = interface enable/clk gate (toggled by soc_fb.ko
- * on blank/unblank), bits[1:0] IF_SEL = 0b010 for SLCD (both soc_fb.ko
- * final value 0x12 and fb_stage DC_DISP_COM_SLCD agree). */
-#define DPU_DISP_IF_EN          0x00000010u
-#define DPU_DISP_IF_SEL_SLCD    0x00000002u
-
-/* DC_CTRL: general-stop of the simple read channel, as written by
- * soc_fb.ko at enable time. */
-#define DPU_CTRL_GEN_STP_RDMA   0x00000010u
+/* DC_DISP_COM: bits[1:0] IF_SEL = 0b010 for SLCD; bits 5 and 6 are
+ * set by both stock jzfb_blank and compas soc_fb.c (0x62 with dither
+ * off and no colour dither fields).  Stock writes 0x62, not 0x12. */
+#define DPU_DISP_COM_SLCD       0x00000062u
 
 /* ---- CPM: LCD pixel clock ------------------------------------------ */
 
@@ -92,6 +93,7 @@
  * (0 = sclka, 1 = mpll, 2 = epll). */
 #define X1600_CPM_LPCDR         X1600_CPM(0x64u)
 #define LPCDR_DIV_MSK           0x000000FFu
+#define LPCDR_BIT26             0x04000000u /* cleared for this panel   */
 #define LPCDR_STOP              (1u << 27)
 #define LPCDR_BUSY              (1u << 28)
 #define LPCDR_CE                (1u << 29)
@@ -198,6 +200,7 @@ static int lcd_pixclk_init(void)
     val |= (div - 1u) & LPCDR_DIV_MSK;
     val &= ~LPCDR_MUX_MSK;
     val |= LPCDR_MUX_MPLL;
+    val &= ~LPCDR_BIT26;                       /* stock SLCD setting    */
     x1600_wr32(X1600_CPM_LPCDR, val);          /* stage divider + mux   */
 
     val |= LPCDR_CE;                           /* latch: CE=1, stop=0   */
@@ -269,9 +272,10 @@ int x1600_lcd_slcd_wait_idle(uint32_t timeout_us)
 }
 
 /* Bring the DPU up in smart-LCD (8080, 8-bit, RGB565) mode.  Register
- * values follow soc_fb.ko's enable path: SLCD_CFG = 0x00800140 (DBI
- * type 6800, TE/WR polarity, 8-bit, CS GPIO-driven), WR_DUTY/TIMING/
- * SLOW_TIME = 0, frame size 240x320. */
+ * values follow stock jzfb_blank / compas soc_fb.c: DISP_COM = 0x62
+ * (SLCD interface, bits 5/6 set, dither off), COM_CONFIG |= 0x30,
+ * SLCD_CFG = 0x01100140 (DBI type 8080, TE anti-jitter, WR/TE polarity,
+ * 8-bit), WR_DUTY/TIMING/SLOW_TIME = 0, frame size 240x320. */
 int x1600_lcd_slcd_init(void)
 {
     int ret;
@@ -282,22 +286,28 @@ int x1600_lcd_slcd_init(void)
 
     x1600_lcd_panel_gpio_init();
 
-    /* Quiesce the display channel: no RDMA, no interrupts, stale
-     * status flags cleared (soc_fb.ko / fb_stage order). */
-    dpu_wr(DPU_DC_CTRL, DPU_CTRL_GEN_STP_RDMA);
-    dpu_wr(DPU_DC_INTC, 0xFFFFFFFFu);
-    dpu_wr(DPU_DC_CLR_ST, 0xFFFFFFFFu);
+    /* Common DPU init exactly as stock jzfb_blank: interrupt control
+     * 0x182, clear the pending flags latched in DC_INT_FLAG, set bits
+     * 4/5 of DC_COM_CONFIG (0x30).  There is no RDMA/DC_CTRL write in
+     * the stock enable path. */
+    dpu_wr(DPU_DC_INTC, 0x182u);
+    dpu_wr(DPU_DC_CLR_ST, dpu_rd(DPU_DC_INT_FLAG));
+    dpu_wr(DPU_DC_COM_CFG, dpu_rd(DPU_DC_COM_CFG) | 0x30u);
 
-    /* Select the SLCD interface and enable it. */
-    dpu_wr(DPU_DC_DISP_COM, DPU_DISP_IF_EN | DPU_DISP_IF_SEL_SLCD);
+    /* Display common config: SLCD interface selected, bits 5 and 6 set
+     * as both stock jzfb_blank and the working compas driver do, dither
+     * disabled (bit4 clear).  Without bits 5/6 the SLCD bus does not
+     * drive the panel. */
+    dpu_wr(DPU_DC_DISP_COM, DPU_DISP_COM_SLCD);
 
-    /* Smart-LCD engine: 8-bit command/data width, 6800-type DBI bus
-     * (DBI_TYPE=001 as soc_fb.ko programs), 565 pixel format, WR
-     * sampled on rising edge, TE polarity matching stock, CS by GPIO,
-     * no TE/RDY waits.  WR_DUTY/TIMING = 0 gives minimum-width WR
-     * strobes, as programmed by the production driver. */
+    /* Smart-LCD engine: 8-bit command/data width, 8080-type DBI bus
+     * (DBI_TYPE=010 as stock programs), TE anti-jitter, 565 pixel
+     * format, WR sampled on rising edge, TE polarity matching stock, CS
+     * by GPIO, no TE/RDY waits.  WR_DUTY/TIMING = 0 gives minimum-width
+     * WR strobes, as programmed by the production driver. */
     dpu_wr(DPU_DC_SLCD_CFG,
-           SLCD_CFG_DBI_6800 | SLCD_CFG_WR_DP | SLCD_CFG_TE_DP);
+           SLCD_CFG_DBI_8080 | SLCD_CFG_TE_ANTI_JIT |
+           SLCD_CFG_WR_DP | SLCD_CFG_TE_DP);
     dpu_wr(DPU_DC_SLCD_WR_DUTY, 0u);
     dpu_wr(DPU_DC_SLCD_TIMING, 0u);
     dpu_wr(DPU_DC_SLCD_SLOW_TIME, 0u);

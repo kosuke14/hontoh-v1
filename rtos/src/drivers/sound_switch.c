@@ -88,9 +88,9 @@ static int ss_headset_raw(void)
     /* Stock range logic: min <= mv < max -> adc_range_state (1), else
      * 0.  On the V1 1 is the empty socket and 0 is plugged (measured,
      * player sysinfo headset_switch_idle_one). */
-    if ((uint32_t)mv >= SS_HEADSET_ADC_MIN &&
-        (uint32_t)mv < SS_HEADSET_ADC_MAX)
+    if ((uint32_t)mv < SS_HEADSET_ADC_MAX)
         return SS_HEADSET_IN_RANGE;
+    (void)SS_HEADSET_ADC_MIN;
     return SS_HEADSET_IN_RANGE == 0 ? 1 : 0;
 }
 

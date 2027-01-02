@@ -114,6 +114,7 @@ int main(void)
     uint8_t *in = (uint8_t *)(uintptr_t)GZ_IN_BASE;
     const uint8_t *p;
     size_t gz_len, hdr, isize;
+    int disp_rc;
 
     /* Earliest possible sign of life: the V1 white status LED is a plain
      * GPIO (PC01, active high; stock leds_sgm31324_add wled_gpio=PC01).
@@ -129,7 +130,8 @@ int main(void)
      * white splash is visible even if the archive or the player later
      * fails, and proves that stage-1 itself executed.  Both drivers are
      * idempotent; the player re-initialises them when it starts. */
-    if (x1600_display_init() == 0) {
+    disp_rc = x1600_display_init();
+    if (disp_rc == 0) {
         uint16_t *fb = x1600_display_fb();
         uint32_t n = HONTOH_SCREEN_WIDTH * HONTOH_SCREEN_HEIGHT;
 
@@ -142,6 +144,27 @@ int main(void)
 
     x1600_uart_early_init();
     puts_raw("\nHontoh RTOS stage-1 loader\n");
+    puts_raw("stage1: display ");
+    if (disp_rc == 0) {
+        puts_raw("ok\n");
+    } else {
+        put_hex((uint32_t)(int32_t)disp_rc);
+        puts_raw(" (retrying)\n");
+        disp_rc = x1600_display_init();
+        if (disp_rc == 0) {
+            uint16_t *fb = x1600_display_fb();
+            uint32_t n = HONTOH_SCREEN_WIDTH * HONTOH_SCREEN_HEIGHT;
+
+            while (n--)
+                *fb++ = 0xffffu;
+            x1600_display_flush(NULL);
+            puts_raw("stage1: display ok on retry\n");
+        } else {
+            puts_raw("stage1: display still failed ");
+            put_hex((uint32_t)(int32_t)disp_rc);
+            puts_raw("\n");
+        }
+    }
 
     if (hontoh_assetfs_init() != 0) {
         puts_raw("stage1: asset archive not found (NAND id ");

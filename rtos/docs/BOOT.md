@@ -4,7 +4,7 @@ How the stock V1 boot chain starts an image, how to package the Hontoh RTOS
 so that the same chain starts it, and the limits that keep an OTA from
 bricking the device.  The stock facts below are the verified values from the
 actual V1 cloner package and update images; the raw evidence is in
-`rtos/docs/V1_BOOT_SPEC.md`.  This describes the current release (1.1.3).
+`rtos/docs/V1_BOOT_SPEC.md`.  This describes the current release (1.1.4).
 
 ## Stock boot flow: on-NAND SPL direct boot
 
@@ -160,7 +160,7 @@ kernel slot, so the firmware is split in two:
 | Flash area | Content | Size |
 |---|---|---|
 | `kernel` slot (legacy uImage at `0x80F00000`) | Stage-1 loader (`rtos/loader/`, uncompressed) | <= 1 MiB (linker-asserted) |
-| `rootfs` / `rootfs2` (HONTOHAS1 archive at `0x580000` / `0x3780000`) | `/usr/resource/sonix/...` + `/usr/resource/.boot/player.gz` | ~23.77 MB (23,769,616 bytes, limit 24 MiB) |
+| `rootfs` / `rootfs2` (HONTOHAS1 archive at `0x580000` / `0x3780000`) | `/usr/resource/sonix/...` + `/usr/resource/.boot/player.gz` | ~23.77 MB (23,769,280 bytes, limit 24 MiB) |
 
 Boot flow:
 
