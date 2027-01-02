@@ -1,8 +1,8 @@
 {
   "device-name": "TempoTec V1",
   "dac-info": "Dual Cirrus Logic CS43131",
-  "OS_version": "Hontoh 1.0.11",
-  "build_version": "hontoh-1.0.11",
+  "OS_version": "Hontoh 1.1",
+  "build_version": "hontoh-1.1",
   "base_build_version": "",
   "ota-repo": "kosuke14/hontoh-v1"
 }

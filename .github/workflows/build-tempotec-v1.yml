@@ -31,6 +31,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/build-tempotec-v1.yml
+      - rtos/**
       - sonix-packer/**
       - sonix-player/Makefile
       - sonix-player/rockboxdev/**
@@ -227,22 +228,29 @@ jobs:
           YTMUSIC_API_KEY: ${{ secrets.YTMUSIC_API_KEY }}
         run: make target -j"$(nproc)"
 
-      - name: Build v1.upt
-        run: |
-          install -m 0755 sonix-player/sonix_player sonix-packer/sonix_player
-          install -m 0755 sonix-player/sonix_launch sonix-packer/sonix_launch
-          sonix-packer/sonix_firmware_packer.sh
-
-      # Besides the Sonix install: the kernel is the stock one, and every file
-      # of the package outside the rootfs -- the OTA config, compatibility
-      # marker, kernel chunks and their chain -- is the stock update's own,
-      # byte for byte.
-      - name: Validate generated firmware against the stock update
+      - name: Build bare-metal RTOS player and stage-1 loader
         run: |
           set -euo pipefail
-          sonix-packer/verify_upt.sh sonix-packer/v1.upt \
-            --sonix-v1 --kernel-sha256 '${{ steps.stock.outputs.kernel_sha256 }}' \
-            --stock sonix-packer/v1_original.upt \
+          make -f rtos/player/Makefile -j"$(nproc)" all
+          make -C rtos/loader -j"$(nproc)" clean all
+
+      - name: Build RTOS v1.upt
+        run: |
+          set -euo pipefail
+          rtos/scripts/mk_rtos_rootfs.sh
+          RTOS_UPT_TEMPLATE="$PWD/sonix-packer/v1_original.upt" \
+          RTOS_STAGE1="$PWD/rtos/loader/build/stage1.uImage" \
+          RTOS_ROOTFS="$PWD/rtos/build-player/rootfs.img" \
+            sonix-packer/pack_rtos_upt.sh "$PWD/sonix-packer/v1.upt"
+
+      # The RTOS package replaces both the kernel (stage-1 loader uImage) and
+      # the rootfs (HONTOHAS1 asset archive + gzip player).  Its own verifier
+      # checks the chunk MD5 chain, ota_update.in and archive integrity.
+      - name: Validate generated firmware
+        run: |
+          set -euo pipefail
+          rtos/scripts/verify_rtos_upt.sh sonix-packer/v1.upt \
+            rtos/loader/build/stage1.uImage rtos/build-player/rootfs.img \
             | tee "$RUNNER_TEMP/v1-output-validation.txt"
 
       - name: Assemble downloadable artifact

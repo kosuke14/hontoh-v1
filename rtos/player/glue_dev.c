@@ -88,6 +88,8 @@
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
 #include <linux/watchdog.h>
+#include <linux/rtc.h>
+#include <time.h>
 
 #include "tron/tron.h"
 #include "hontoh/fs.h"
@@ -99,6 +101,7 @@
 #include "hontoh/led.h"
 #include "hontoh/sd.h"
 #include "hontoh/i2c.h"
+#include "hontoh/rtc.h"
 
 /* Provided by rtos/src/drivers/cst8xx.c (panel touch power, unused here:
  * see the blank note below). */
@@ -139,6 +142,7 @@ enum dev_kind {
 	K_MMC,		/* raw card block device (read-only)        */
 	K_WATCHDOG,
 	K_MEM,		/* /dev/mem: physical MMIO/RAM mapping      */
+	K_RTC,		/* /dev/rtc0, /dev/rtc, /dev/misc/rtc       */
 };
 
 struct dev_node {
@@ -742,6 +746,9 @@ static const struct dev_node g_nodes[] = {
 	{ "/dev/random", K_URANDOM, 0, NULL, NULL, NULL, 0, DEVNUM(1, 8) },
 	{ "/dev/watchdog", K_WATCHDOG, 1, NULL, NULL, NULL, 0, DEVNUM(10, 130) },
 	{ "/dev/mem", K_MEM, 1, NULL, NULL, NULL, 0, DEVNUM(1, 1) },
+	{ "/dev/rtc0", K_RTC, 1, NULL, NULL, NULL, 0, DEVNUM(254, 0) },
+	{ "/dev/rtc", K_RTC, 1, NULL, NULL, NULL, 0, DEVNUM(10, 135) },
+	{ "/dev/misc/rtc", K_RTC, 1, NULL, NULL, NULL, 0, DEVNUM(10, 135) },
 	{ "/dev/i2c-0", K_I2C, 1, NULL, NULL, NULL, 0, DEVNUM(89, 0) },
 	{ "/dev/mmcblk0", K_MMC, 0, NULL, NULL, NULL, 0, DEVNUM(179, 0) },
 	{ "/dev/mmcblk0p1", K_MMC, 0, NULL, NULL, NULL, 1, DEVNUM(179, 1) },
@@ -1241,6 +1248,7 @@ int hontoh_dev_input_wait(int fd, int timeout_ms)
 
 /* ---- ioctl ------------------------------------------------------------------ */
 
+static int ioctl_rtc(unsigned long req, void *arg);
 static int ioctl_fb(int fd, unsigned long req, void *arg)
 {
 	static struct fb_var_screeninfo var;
@@ -1767,6 +1775,8 @@ int ioctl(int fd, unsigned long req, ...)
 		return ioctl_i2c(d->node, d, req, arg);
 	case K_WATCHDOG:
 		return ioctl_watchdog(d, req, arg);
+	case K_RTC:
+		return ioctl_rtc(req, arg);
 	case K_MMC:
 		return ioctl_mmc(fd, req, arg);
 	case K_CONSOLE:
@@ -1781,6 +1791,70 @@ int ioctl(int fd, unsigned long req, ...)
 			errno = ENOTTY;
 			return -1;
 		}
+	default:
+		errno = ENOTTY;
+		return -1;
+	}
+}
+
+static int ioctl_rtc(unsigned long req, void *arg)
+{
+	struct rtc_time rt;
+	struct tm tm;
+	time_t t;
+
+	if (!arg)
+		return -1;
+	switch (req) {
+	case RTC_RD_TIME: {
+		uint32_t epoch;
+		if (hontoh_rtc_read(&epoch) != 0) {
+			errno = ENODATA;
+			return -1;
+		}
+		t = (time_t)epoch;
+		gmtime_r(&t, &tm);
+		memset(&rt, 0, sizeof(rt));
+		rt.tm_sec = tm.tm_sec;
+		rt.tm_min = tm.tm_min;
+		rt.tm_hour = tm.tm_hour;
+		rt.tm_mday = tm.tm_mday;
+		rt.tm_mon = tm.tm_mon;
+		rt.tm_year = tm.tm_year;
+		rt.tm_wday = tm.tm_wday;
+		rt.tm_yday = tm.tm_yday;
+		memcpy(arg, &rt, sizeof(rt));
+		return 0;
+	}
+	case RTC_SET_TIME: {
+		struct timeval tv;
+		memcpy(&rt, arg, sizeof(rt));
+		memset(&tm, 0, sizeof(tm));
+		tm.tm_sec = rt.tm_sec;
+		tm.tm_min = rt.tm_min;
+		tm.tm_hour = rt.tm_hour;
+		tm.tm_mday = rt.tm_mday;
+		tm.tm_mon = rt.tm_mon;
+		tm.tm_year = rt.tm_year;
+		t = mktime(&tm);
+		if (t <= 0) {
+			errno = EINVAL;
+			return -1;
+		}
+		tv.tv_sec = t;
+		tv.tv_usec = 0;
+		if (settimeofday(&tv, NULL) != 0)
+			return -1;
+		return 0;
+	}
+	case RTC_ALM_READ:
+		memset(arg, 0, sizeof(struct rtc_time));
+		return 0;
+	case RTC_ALM_SET:
+	case RTC_WKALM_SET:
+	case RTC_AIE_ON:
+	case RTC_AIE_OFF:
+		return 0;
 	default:
 		errno = ENOTTY;
 		return -1;

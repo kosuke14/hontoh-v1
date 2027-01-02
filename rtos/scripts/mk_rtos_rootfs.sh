@@ -43,6 +43,27 @@ if [ "$GZ_SIZE" -gt 8388608 ]; then
 	exit 1
 fi
 
+# Wi-Fi/BT firmware (opt-in: RTOS_WIFI_FW=1).  Copies the stock radio
+# firmware blobs into /usr/resource/firmware/wifi/{bcm,aic} inside the
+# archive.  Off by default: the WLAN data path is not ported yet and the
+# blobs add ~3.6 MiB (see rtos/docs/WIFI_BT.md for the per-file sizes).
+# RTOS_WIFI_FW_SRC is where the stock files live (V1 firmware dump).
+if [ "${RTOS_WIFI_FW:-0}" = "1" ]; then
+	FW_SRC="${RTOS_WIFI_FW_SRC:-/tmp/opencode/stockv1/root/lib/firmware}"
+	mkdir -p "$STAGE/firmware/wifi/bcm" "$STAGE/firmware/wifi/aic"
+	if [ -d "$FW_SRC/wifi_bcm" ]; then
+		cp -a "$FW_SRC/wifi_bcm/." "$STAGE/firmware/wifi/bcm/"
+		cp -a "$FW_SRC/bt_bcm/."   "$STAGE/firmware/wifi/bcm/"
+	else
+		echo "mk_rtos_rootfs: RTOS_WIFI_FW=1 but $FW_SRC/wifi_bcm missing; BCM firmware skipped" >&2
+	fi
+	if [ -d "$FW_SRC/aic8800d40_sdio_fw" ]; then
+		cp -a "$FW_SRC/aic8800d40_sdio_fw/." "$STAGE/firmware/wifi/aic/"
+	else
+		echo "mk_rtos_rootfs: RTOS_WIFI_FW=1 but $FW_SRC/aic8800d40_sdio_fw missing; AIC firmware skipped" >&2
+	fi
+fi
+
 python3 "$RTOS_DIR/tools/mk_asset_image.py" \
 	--root "$STAGE" --prefix /usr/resource --out "$OUT" \
 	--build-time 0

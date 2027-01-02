@@ -22,7 +22,7 @@ the V1's 240×320 touchscreen.
 
 <p align="center">
   <a href="https://github.com/kosuke14/hontoh-v1/releases"><strong>Releases</strong></a> ·
-  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.0.11-hontoh"><strong>Download v1.upt</strong></a> ·
+  <a href="https://github.com/kosuke14/hontoh-v1/releases/tag/v1.1-hontoh"><strong>Download v1.upt</strong></a> ·
   <a href="docs/HONTOH_KERNEL.md"><strong>Kernel</strong></a> ·
   <a href="docs/UI_DESIGN.md"><strong>UI design</strong></a> ·
   <a href="https://github.com/kosuke14/hontoh-v1/issues"><strong>Issues</strong></a>
@@ -53,6 +53,13 @@ the V1's 240×320 touchscreen.
   clocks). The secondary XBurst0 core stays at its stock 240 MHz. Applied
   after a restart, with a boot guard that reverts to the stock clock if the
   overclocked start does not come up.
+- **Bare-metal RTOS execution foundation (1.1).** The complete player now
+  links and boots directly from a small stage-1 loader on U-Boot into a
+  genuine bare-metal µITRON target: real MIPS context switching, per-task TLS,
+  X1600E SFC/NAND asset archive, SD/FAT/exFAT, ST7789 display, CST8xx touch,
+  keys, AHB/I2C/PMIC/fuel gauge, HBC3000 clock hub + dual CS43198 audio,
+  ALSA-compatible audio bridge, lwIP TCP/IP, mbedTLS TLS, and a native
+  minimal C++ runtime for Gearboy — with no Linux kernel or POSIX forwarding.
 - **Your settings survive the move.** Hontoh imports settings from current
   SonixOS and from the stock TempoTec firmware automatically on first boot.
 - **Everything from the SonixOS fork.** Local playback, Tidal, Qobuz, SoundCloud,
@@ -126,12 +133,18 @@ make -C sonix-player/tests migration
 make -C sonix-player/tests ampui
 make -C sonix-player/tests ui
 
-# 4. Package firmware (after a successful target build)
-cp sonix-player/sonix_player sonix-packer/sonix_player
-cp sonix-player/sonix_launch sonix-packer/sonix_launch
-cd sonix-packer && ./sonix_firmware_packer.sh
-# outputs: v1.upt, v1_md5.txt
+# 4. Package the bare-metal RTOS firmware (after the target build supplied
+#    the toolchain and static audio/FreeType libraries)
+make -f rtos/player/Makefile all
+make -C rtos/loader all
+rtos/scripts/mk_rtos_rootfs.sh
+sonix-packer/pack_rtos_upt.sh sonix-packer/v1.upt
+# outputs: v1.upt (stage-1 kernel slot + HONTOHAS1 rootfs archive), v1_md5.txt
 ```
+
+The previous Linux-hosted packer (`sonix-packer/sonix_firmware_packer.sh`)
+remains in the tree as the 1.0.11 reference build; 1.1 packs the bare-metal
+RTOS image instead (see `rtos/docs/BOOT.md`).
 
 `sonix-packer/` expects the stock `v1_original.upt` beside the script. To try
 another board profile, build with `make -C sonix-player target BOARD=hiby_r1`.

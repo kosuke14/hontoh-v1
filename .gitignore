@@ -90,3 +90,6 @@ sonix-player/openjoc/*.a
 
 # Kernel host self-test build outputs
 kernel/build/
+
+sonix-packer/v1_rtos.upt
+sonix-packer/v1_rtos.md5.txt
