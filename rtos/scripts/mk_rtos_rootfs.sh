@@ -1,11 +1,13 @@
 #!/bin/sh
 # mk_rtos_rootfs.sh - build the HONTOHAS1 NAND rootfs archive for stage-1 boot.
 #
-# The stock rootfs partition (40 MiB) is replaced by one HONTOHAS1 archive:
+# The stock rootfs partition (45 MiB) / rootfs2 (24 MiB A/B slot; the
+# updater alternates slots, so this archive must fit 24 MiB) is replaced by
+# one HONTOHAS1 archive:
 #   /usr/resource/sonix/...     stock fonts, languages, themes, gui assets
 #   /usr/resource/.boot/player.gz  gzip-compressed full player binary
 # Stage-1 (small uncompressed kernel-slot uImage) mounts this archive, inflates
-# the player to 0x80F00000 and jumps to it; the player then serves
+# the player to 0x81000000 and jumps to it; the player then serves
 # /usr/resource from the same archive through assetfs.
 set -eu
 
@@ -16,7 +18,7 @@ REPO_DIR=$(dirname -- "$RTOS_DIR")
 PLAYER_BIN="${RTOS_PLAYER_BIN:-$RTOS_DIR/build-player/hontoh-player.bin}"
 ASSET_SRC="${RTOS_ASSET_SRC:-$REPO_DIR/sonix-packer/assets/V1/usr/resource/sonix}"
 OUT="${RTOS_ROOTFS_OUT:-$RTOS_DIR/build-player/rootfs.img}"
-MAX_SIZE="${RTOS_ROOTFS_MAX:-41943040}"   # 40 MiB stock rootfs partition
+MAX_SIZE="${RTOS_ROOTFS_MAX:-25165824}"   # 24 MiB rootfs2 (A/B) slot
 
 if [ ! -f "$PLAYER_BIN" ]; then
 	echo "mk_rtos_rootfs: $PLAYER_BIN not found; build the player first" >&2
@@ -66,7 +68,7 @@ fi
 
 python3 "$RTOS_DIR/tools/mk_asset_image.py" \
 	--root "$STAGE" --prefix /usr/resource --out "$OUT" \
-	--build-time 0
+	--build-time 0 --compress-max-size 700000
 
 python3 "$RTOS_DIR/tools/mk_asset_image.py" --verify "$OUT"
 SIZE=$(wc -c < "$OUT")

@@ -49,7 +49,7 @@ int  x1600_lcd_slcd_init(void);
 int  x1600_lcd_slcd_send_cmd(uint8_t cmd);
 int  x1600_lcd_slcd_send_prm(uint8_t prm);
 int  x1600_lcd_slcd_data_begin(void);
-void x1600_lcd_slcd_pixel(uint16_t px);
+int  x1600_lcd_slcd_pixel(uint16_t px);
 void x1600_lcd_slcd_data_end(void);
 void x1600_lcd_delay_us(uint32_t us);
 void x1600_lcd_delay_ms(uint32_t ms);
@@ -257,6 +257,9 @@ int x1600_display_init(void)
         display_fb[i] = 0x0000u;
 
     x1600_display_flush(NULL);
+    /* Keep the glass lit from the first panel init; the player's power
+     * manager applies the user's saved brightness later. */
+    hontoh_backlight_set(100);
 
     display_ready = 1;
     return 0;
@@ -314,11 +317,17 @@ void x1600_display_flush_src(const uint16_t *fb, const struct hontoh_rect *r)
 #if HONTOH_ST7789_PIXEL_BYTES
             /* Fallback byte mode: two explicit raw bytes, high first
              * (ST7789 16-bit write order over the 8-bit bus). */
-            (void)x1600_lcd_slcd_send_prm((uint8_t)(*src >> 8));
-            (void)x1600_lcd_slcd_send_prm((uint8_t)(*src & 0xFFu));
+            if (x1600_lcd_slcd_send_prm((uint8_t)(*src >> 8)) != 0 ||
+                x1600_lcd_slcd_send_prm((uint8_t)(*src & 0xFFu)) != 0) {
+                x1600_lcd_slcd_data_end();
+                return;
+            }
             src++;
 #else
-            x1600_lcd_slcd_pixel(*src);
+            if (x1600_lcd_slcd_pixel(*src) != 0) {
+                x1600_lcd_slcd_data_end();
+                return;
+            }
             src++;
 #endif
         }

@@ -1,16 +1,19 @@
 /*
  * Hontoh RTOS stage-1 boot loader (X1600E).
  *
- * Stored uncompressed (~100 KB) in the kernel slot, loaded by U-Boot at
- * 0x80F00000.  The uImage payload begins with a 128-byte position-independent
- * trampoline that copies the rest of this loader to 0x83800000 and jumps
- * there; the loader then reads the gzip-compressed full player from the
- * HONTOHAS1 archive in NAND, inflates it to 0x80F00000, flushes caches and
- * jumps to the player entry.
+ * Stored uncompressed in the kernel slot and directly booted by the
+ * on-NAND SPL of the V1 boot chain as a legacy Linux uImage: the SPL reads
+ * the whole uImage to ih_load-64 and jumps to ih_ep = 0x80F00000.  This
+ * loader is linked at 0x80F00000; it reads the gzip-compressed full player
+ * from the HONTOHAS1 archive in NAND, inflates it to 0x81000000, flushes
+ * the caches and jumps to the player entry.
  */
 #include "hontoh/platform.h"
 #include "hontoh/assetfs.h"
 #include "hontoh/nand.h"
+#include "hontoh/display.h"
+#include "hontoh/backlight.h"
+#include "../src/platform/x1600/x1600_regs.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -77,6 +80,15 @@ static void flush_caches_all(void)
     for (a = 0x80000000u; a < 0x80000000u + 16384u; a += 32u)
         __asm__ volatile (".set mips32\n\tcache 0x08, 0(%0)\n\t.set mips0"
                           :: "r"(a));
+    /* Invalidate the branch target buffer (SDK cache.h) so no stale
+     * branch prediction survives the code replacement. */
+    __asm__ volatile (".set mips32\n\t"
+                      "mfc0 $26, $16, 7\n\t"
+                      "nop\n\t"
+                      "ori $26, $26, 2\n\t"
+                      "mtc0 $26, $16, 7\n\t"
+                      "nop\n\t"
+                      ".set mips0\n\t" ::: "memory");
     __asm__ volatile ("sync\n\t"
                       "lw $0, 0(%0)" :: "r"(0xa0000000u) : "memory");
 }
@@ -103,7 +115,31 @@ int main(void)
     const uint8_t *p;
     size_t gz_len, hdr, isize;
 
+    /* Earliest possible sign of life: the V1 white status LED is a plain
+     * GPIO (PC01, active high; stock leds_sgm31324_add wled_gpio=PC01).
+     * No I2C/PMIC dependency, so it lights even if NAND or the player
+     * hangs later. */
+    x1600_gpio_set_func(X1600_GPIO_PC(1), X1600_GPIO_OUTPUT1,
+                        X1600_GPIO_PULL_NONE);
+
     x1600_platform_early_init();
+
+    /* Bring up the panel and light the backlight before anything else
+     * that can fail or stall (console UART, NAND, inflate, player): a
+     * white splash is visible even if the archive or the player later
+     * fails, and proves that stage-1 itself executed.  Both drivers are
+     * idempotent; the player re-initialises them when it starts. */
+    if (x1600_display_init() == 0) {
+        uint16_t *fb = x1600_display_fb();
+        uint32_t n = HONTOH_SCREEN_WIDTH * HONTOH_SCREEN_HEIGHT;
+
+        while (n--)
+            *fb++ = 0xffffu;	/* white */
+        x1600_display_flush(NULL);
+    }
+    (void)hontoh_backlight_init();
+    hontoh_backlight_set(100);
+
     x1600_uart_early_init();
     puts_raw("\nHontoh RTOS stage-1 loader\n");
 

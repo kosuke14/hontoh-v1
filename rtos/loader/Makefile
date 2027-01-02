@@ -1,13 +1,13 @@
-# Hontoh RTOS stage-1 loader build (X1600E, linked at 0x83800000).
+# Hontoh RTOS stage-1 loader build (X1600E, linked at 0x80F00000).
 #
 #   make -C rtos/loader            -> build/stage1.elf, build/stage1.bin,
 #                                     build/stage1.uImage
 #
-# stage1.bin is the relocated loader (linked at 0x83800000).  The uImage
-# payload prepends a 128-byte trampoline at 0x80F00000 that copies stage1.bin
-# there and jumps to it; U-Boot loads the payload at 0x80F00000.  The loader
-# then inflates the gzip player from the HONTOHAS1 NAND archive to
-# 0x80F00000 and jumps to it.
+# stage1.bin is the loader linked at 0x80F00000 and wrapped as an
+# uncompressed legacy Linux uImage (load/entry 0x80F00000).  The V1 SPL
+# direct-boots it from the selected kernel slot (reads the whole uImage to
+# ih_load-64 and jumps to ih_ep).  The loader then inflates the gzip player
+# from the HONTOHAS1 NAND archive to 0x81000000 and jumps to it.
 CROSS ?= /home/ubuntu/sonix-tron-am-v1/sonix-player/rockbox-toolchain/bin/mipsel-rockbox-linux-gnu-
 CC      := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
@@ -34,7 +34,15 @@ SRCS_C := stage1.c \
 	  $(RTOS)/src/platform/x1600/uart.c \
 	  $(RTOS)/src/platform/x1600/ost.c \
 	  $(RTOS)/src/platform/x1600/intc.c \
+	  $(RTOS)/src/platform/x1600/i2c.c \
+	  $(RTOS)/src/platform/x1600/i2c_gpio.c \
+	  $(RTOS)/src/platform/x1600/pwm.c \
+	  $(RTOS)/src/platform/x1600/lcd.c \
 	  $(RTOS)/src/platform/x1600/sfc_nand.c \
+	  $(RTOS)/src/drivers/axp2101.c \
+	  $(RTOS)/src/drivers/cw2015.c \
+	  $(RTOS)/src/drivers/backlight.c \
+	  $(RTOS)/src/drivers/st7789.c \
 	  $(RTOS)/src/port/tron_port_x1600.c \
 	  $(RTOS)/src/fs/assetfs.c \
 	  $(RTOS)/src/libc_min.c \

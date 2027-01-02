@@ -62,6 +62,14 @@ trap_general:
 	.org 0x1c0			/* spare: keep the page deterministic */
 	wait
 	j	_exception_vector
+
+	.org 0x200			/* dedicated interrupt vector (IV=1) */
+trap_interrupt_iv:
+	j	trap_handler_full
+	 nop
+
+	.org 0x3ff			/* pad the page to exactly 1 KiB */
+	.byte	0
 	 nop
 
 /* ------------------------------------------------------------------ */

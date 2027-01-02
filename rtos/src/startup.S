@@ -14,21 +14,25 @@
 	.section .text.boot, "ax", %progbits
 	.globl _start
 _start:
-	/* 1. Mask everything: IE=0, EXL=0, ERL=0, BEV=0 (vectors come from
-	 *    EBase in RAM, not 0xBFC00200), kernel mode, no CU bits yet. */
-	mtc0	$zero, $12		/* Status = 0 */
+	/* 1. Mask everything: IE=0, EXL=0, ERL=0, BEV=0, kernel mode,
+	 *    CU0|CU1 enabled (CP1 must be usable in kernel mode for the
+	 *    hard-float player/libm code). */
+	lui	$k0, 0x3000
+	mtc0	$k0, $12		/* Status = CU0|CU1 */
 	ehb
 
-	/* 2. Exception base = the 4 KiB-aligned .vector page (kseg0, so
-	 *    EBase bit 31 is set, as required). */
-	la	$k0, _exception_vector
-	mtc0	$k0, $15, 1		/* EBase */
-	ehb
+	/* 2. Leave CP0 EBase alone (the X1600E resets it to the fixed
+	 *    exception base while U-Boot/SPL never change it).  The port
+	 *    copies its vector page to the current EBase before enabling
+	 *    interrupts; see tron_port_x1600.c port_install_vectors(). */
 
-	/* 3. Clear Cause.IP1/IP0 (software interrupt pins) in case U-Boot
-	 *    left them pending; leave everything else alone. */
+	/* 3. Clear Cause.IP1/IP0 and Cause.IV (dedicated interrupt vector):
+	 *    the port serves both EBase+0x180 and EBase+0x200, but clearing
+	 *    IV selects the standard general vector and matches the stock
+	 *    Linux handler layout. */
 	mfc0	$k0, $13		/* Cause */
 	ins	$k0, $zero, 8, 2	/* IP1:IP0 = 0 */
+	ins	$k0, $zero, 23, 1	/* IV = 0 */
 	mtc0	$k0, $13
 	ehb
 

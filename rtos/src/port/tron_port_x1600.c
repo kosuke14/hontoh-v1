@@ -81,6 +81,7 @@ void free(void *p);
 #define SR_EXL		0x00000002u
 #define SR_ERL		0x00000004u
 #define SR_CU0		0x10000000u
+#define SR_CU1		0x20000000u	/* CP1 usable in kernel mode (hard-float player) */
 #define SR_IM4		0x00001000u	/* OST timer -> IP4 */
 #define SR_IM2		0x00000400u	/* INTC cascade -> IP2 */
 #define SR_BEV		0x00400000u
@@ -376,7 +377,7 @@ static void port_frame_init(struct port_frame *f, void *pc, void *sp,
 	 * refreshes it from the live Status on every switch-in, so a frame
 	 * manufactured before tron_port_timer_start() still runs with the
 	 * correct mask once the tick is on. */
-	f->sr = (rd_status() & SR_CU0) | SR_IE | SR_EXL;
+	f->sr = (rd_status() & (SR_CU0 | SR_CU1)) | SR_IE | SR_EXL;
 }
 
 static void port_task_death_guard(void)
@@ -397,12 +398,60 @@ static void port_idle_body(void *arg)
 		__asm__ volatile ("wait");
 }
 
+/*
+ * Install the full 1 KiB vector page at the X1600E's *current* CP0 EBase.
+ * Stock Linux never writes EBase on this SoC (it reads it in trap_init and
+ * copies its handlers there), so the loader/player must not assume EBase is
+ * writable or lives at its own link address.  The reset value is normally
+ * 0x80000000; if it is 0x80010000 on some variants, reading it and copying
+ * the page there covers both.  A second copy at 0x80000000 is harmless and
+ * protects against an ignored EBase read.
+ */
+static void port_flush_caches_16k(void)
+{
+	uint32_t a;
+
+	__asm__ volatile ("mtc0 $0, $28" ::: "memory");
+	for (a = 0x80000000u; a < 0x80000000u + 16384u; a += 32u)
+		__asm__ volatile (".set mips32\n\tcache 0x01, 0(%0)\n\t.set mips0"
+				  :: "r"(a) : "memory");
+	for (a = 0x80000000u; a < 0x80000000u + 16384u; a += 32u)
+		__asm__ volatile (".set mips32\n\tcache 0x08, 0(%0)\n\t.set mips0"
+				  :: "r"(a) : "memory");
+	/* Invalidate the branch target buffer (SDK cache.h). */
+	__asm__ volatile (".set mips32\n\t"
+			  "mfc0 $26, $16, 7\n\t"
+			  "nop\n\t"
+			  "ori $26, $26, 2\n\t"
+			  "mtc0 $26, $16, 7\n\t"
+			  "nop\n\t"
+			  ".set mips0\n\t" ::: "memory");
+	__asm__ volatile ("sync\n\tlw $0, 0(%0)" :: "r"(0xa0000000u) : "memory");
+}
+
+static void port_install_vectors(void)
+{
+	uint32_t raw_eb, eb;
+
+	__asm__ volatile ("mfc0 %0, $15, 1" : "=r"(raw_eb));
+	eb = 0x80000000u + (raw_eb & 0x3ffff000u);
+	/* Only accept RAM regions below our image (loader starts 0x80F00000). */
+	if (eb < 0x80000000u || eb + 0x400u > 0x80f00000u)
+		eb = 0x80000000u;
+
+	memcpy((void *)(uintptr_t)eb, _exception_vector, 0x400u);
+	if (eb != 0x80000000u)
+		memcpy((void *)(uintptr_t)0x80000000u, _exception_vector, 0x400u);
+	port_flush_caches_16k();
+}
+
 void tron_port_init(void)
 {
 	struct tron_port_task *idle;
 	int i;
 
 	if (g_port_ready) return;
+	port_install_vectors();
 	for (i = 0; i < PORT_MAX_TASKS; i++)
 		g_port_tasks[i].state = PRT_DEAD;
 	g_lock_depth = 0;
@@ -553,23 +602,26 @@ int tron_port_timer_start(void (*tick)(uint32_t elapsed_ms), uint32_t period_ms)
 	hz = 1000u / g_tick_ms;
 	if (hz == 0) hz = 1;
 
-	/* EBase + vector placement (idempotent), then unmask IP4 and
-	 * enable interrupts.  Clear BEV/ERL/EXL so vectors come from
-	 * EBase/RAM and no stale error/exception level survives.
-	 * Real hardware also unmasks IP2 for the INTC cascade; the QEMU
-	 * validation build (PORT_TICK_IP7) has no INTC and its platform
-	 * stubs provide no irq.h symbols, so IM2 stays off there. */
+	/* Vectors live at the hardware EBase (copied by port_install_vectors),
+	 * not at our link-address .vector page.  Clear BEV/ERL/EXL and
+	 * Cause.IV so interrupts use the general vector slot at EBase+0x180,
+	 * then unmask IP4 (+IP2 for INTC) and enable interrupts. */
+	port_install_vectors();
 	wr_status(rd_status() & ~(SR_BEV | SR_ERL | SR_EXL | SR_IRQ_MASK | SR_IE));
 	__asm__ volatile ("ehb");
 	{
-		uint32_t eb = (uint32_t)(unsigned long)_exception_vector;
-		__asm__ volatile ("mtc0 %0, $15, 1" :: "r"(eb));
+		uint32_t cause;
+
+		__asm__ volatile ("mfc0 %0, $13" : "=r"(cause));
+		cause &= ~0x00800000u;	/* CAUSEF_IV */
+		__asm__ volatile ("mtc0 %0, $13" :: "r"(cause));
+		__asm__ volatile ("ehb");
 	}
 	x1600_ost_tick_init(hz);
 #ifndef PORT_TICK_IP7
-	wr_status((rd_status() | SR_CU0 | SR_IM4 | SR_IM2 | SR_IE));
+	wr_status((rd_status() | SR_CU0 | SR_CU1 | SR_IM4 | SR_IM2 | SR_IE));
 #else
-	wr_status((rd_status() | SR_CU0 | SR_IM4 | SR_IE));
+	wr_status((rd_status() | SR_CU0 | SR_CU1 | SR_IM4 | SR_IE));
 #endif
 	return 0;
 }

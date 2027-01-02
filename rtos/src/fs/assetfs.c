@@ -31,10 +31,11 @@
  *
  *   entry table at table_offset, entry_count entries back to back:
  *     u16 path_len   (bytes, without NUL)
- *     u16 type       0 = file, 1 = directory
+ *     u16 type       0 = file, 1 = directory,
+ *                    2 = zlib-compressed file (raw zlib stream at offset)
  *     u32 offset     absolute byte offset in the archive (16-aligned)
- *     u32 size       file size in bytes
- *     u32 crc32      CRC-32 of the file content (0 for directories)
+ *     u32 size       file size in bytes (uncompressed size for type 2)
+ *     u32 crc32      CRC-32 of the uncompressed content (0 for dirs)
  *     u8  path[path_len]  UTF-8, no leading '/', e.g.
  *                         "usr/resource/sonix/fonts/Neon.ttf"
  *   entries are sorted by strcmp() order so lookups can binary-search;
@@ -98,6 +99,14 @@ extern void free(void *ptr);
 #define ASSET_FLAG_DATA_CRC	(1u << 0)
 #define ASSET_TYPE_FILE		0u
 #define ASSET_TYPE_DIR		1u
+#define ASSET_TYPE_FILE_ZLIB	2u
+#define ASSET_MAX_FILE_SIZE	(32u * 1024u * 1024u)
+
+/* miniz tinfl (compiled into both the loader and the player). */
+extern size_t tinfl_decompress_mem_to_mem(void *out, size_t out_len,
+					  const void *src, size_t src_len,
+					  int flags);
+#define ASSET_INFLATE_FLAGS	(1 | 4)	/* parse zlib header | whole output */
 
 /* Entry table cache cap: 64 KiB covers >1000 entries with long paths. */
 #define ASSET_TABLE_MAX		65536u
@@ -197,6 +206,7 @@ static struct asset_fd {
 	uint8_t is_dir;
 	uint32_t entry;
 	uint32_t pos;
+	uint8_t *zbuf;		/* inflated content for ASSET_TYPE_FILE_ZLIB */
 } g_fds[HONTOH_ASSET_MAX_FD];
 
 static uint32_t g_dirent_ino;
@@ -401,6 +411,82 @@ static int asset_phys_read(uint32_t phys, void *buf, size_t len)
 	return x1600_nand_read(phys, buf, len);
 }
 
+/* Read archive-logical bytes through the bad-block-skipping map. */
+static int asset_read_logical(uint32_t logical, void *buf, size_t len)
+{
+	uint8_t *out = (uint8_t *)buf;
+	uint32_t ps = 0;
+	uint32_t bs = g_as.block_size ? g_as.block_size : 131072u;
+
+	if (x1600_nand_page_size)
+		ps = x1600_nand_page_size();
+
+	while (len > 0) {
+		uint32_t phys, chunk = (uint32_t)len;
+		uint32_t to_block_end = bs - (logical % bs);
+		int rc;
+
+		if (ps != 0u && chunk > ps)
+			chunk = ps;
+		/* Never cross an erase-block boundary inside one physical
+		 * read: the next logical block may map to a different
+		 * physical block when factory-bad blocks are skipped. */
+		if (chunk > to_block_end)
+			chunk = to_block_end;
+		if (asset_map_phys(logical, &phys) != 0)
+			return XNAND_EIO;
+		rc = x1600_nand_read(phys, out, chunk);
+		if (rc != 0)
+			return rc;
+		logical += chunk;
+		out += chunk;
+		len -= chunk;
+	}
+	return 0;
+}
+
+/* Inflate a type-2 entry into a heap buffer of its uncompressed size. */
+static int asset_load_zlib(const struct asset_entry *e, uint8_t **out)
+{
+	uint32_t avail, inlen;
+	uint8_t *comp, *plain;
+	size_t got;
+
+	if (e->size == 0u || e->size > ASSET_MAX_FILE_SIZE ||
+	    e->offset >= g_as.total_size) {
+		errno = EIO;
+		return -1;
+	}
+	avail = g_as.total_size - e->offset;
+	/* The packer stores zlib output only when it is smaller than the
+	 * original, so the uncompressed size is a safe upper bound. */
+	inlen = e->size < avail ? e->size : avail;
+	comp = (uint8_t *)malloc(inlen);
+	plain = (uint8_t *)malloc(e->size);
+	if (!comp || !plain) {
+		free(comp);
+		free(plain);
+		errno = ENOMEM;
+		return -1;
+	}
+	if (asset_read_logical(e->offset, comp, inlen) != 0) {
+		free(comp);
+		free(plain);
+		errno = EIO;
+		return -1;
+	}
+	got = tinfl_decompress_mem_to_mem(plain, e->size, comp, inlen,
+					  ASSET_INFLATE_FLAGS);
+	free(comp);
+	if (got != (size_t)e->size) {
+		free(plain);
+		errno = EIO;
+		return -1;
+	}
+	*out = plain;
+	return 0;
+}
+
 static void asset_unmount(void)
 {
 	if (g_as.table) {
@@ -563,13 +649,18 @@ static int asset_try_base(uint32_t base)
 		paths[poff + plen] = '\0';
 		poff += plen + 1u;
 
-		if (entries[i].type > ASSET_TYPE_DIR ||
+		if (entries[i].type > ASSET_TYPE_FILE_ZLIB ||
 		    entries[i].offset > total_size ||
-		    entries[i].size > total_size - entries[i].offset ||
-		    (entries[i].type == ASSET_TYPE_FILE &&
+		    (entries[i].type != ASSET_TYPE_DIR &&
 		     entries[i].offset < data_offset) ||
 		    (entries[i].type == ASSET_TYPE_DIR &&
 		     (entries[i].size != 0u || entries[i].offset != 0u)) ||
+		    (entries[i].type == ASSET_TYPE_FILE &&
+		     entries[i].size > total_size - entries[i].offset) ||
+		    (entries[i].type == ASSET_TYPE_FILE_ZLIB &&
+		     (entries[i].offset >= total_size ||
+		      entries[i].size == 0u ||
+		      entries[i].size > ASSET_MAX_FILE_SIZE)) ||
 		    paths[entries[i].path_off] == '/' ||
 		    (i == 0 && plen < rd16(hdr + H_PREFIX_LEN))) {
 			free(table);
@@ -640,7 +731,7 @@ static int asset_try_base(uint32_t base)
 int hontoh_assetfs_init(void)
 {
 	uint64_t flash_size;
-	uint32_t bs, start;
+	uint32_t bs;
 	int rc;
 
 	if (g_as.mounted)
@@ -663,30 +754,70 @@ int hontoh_assetfs_init(void)
 	}
 	bs = asset_block_size();
 
-	/* 1. requested base (default: stock rootfs partition start).
-	 * Only ENOMEM aborts the search; a corrupt candidate just falls
-	 * through to the scan. */
-	start = (g_as.req_base / bs) * bs;	/* block align */
-	rc = asset_try_base(start);
-	if (rc < 0 && errno == ENOMEM)
-		return -1;
+	/* 1. Explicitly configured base first, then the two verified V1
+	 * rootfs slots.  A bad first block is skipped by scanning upward
+	 * within the slot (1536 KiB covers any realistic bad-block run at
+	 * the partition start).  Only ENOMEM aborts the search. */
+	{
+		uint32_t bases[3] = {
+			g_as.req_base,
+			HONTOH_ASSET_BASE_DEFAULT,
+			HONTOH_ASSET_BASE_ROOTFS2,
+		};
+		unsigned bi, prev = 0;
+		uint32_t scan_span = 0x00180000u;
 
-	/* 2. block-aligned scan upward for magic + valid header. */
-	for (start = start + bs;
-	     !g_as.mounted &&
-	     (uint64_t)start + ASSET_HEADER_SIZE <= flash_size;
-	     start += bs) {
-		uint8_t magic[8];
+		for (bi = 0; bi < 3u && !g_as.mounted; bi++) {
+			uint32_t start = (bases[bi] / bs) * bs;
+			uint32_t lim;
 
-		if (x1600_nand_block_isbad && x1600_nand_block_isbad(start))
-			continue;
-		if (asset_phys_read(start, magic, sizeof(magic)) != 0)
-			continue;
-		if (memcmp(magic, ASSET_MAGIC, 8) != 0)
-			continue;
-		rc = asset_try_base(start);
-		if (rc < 0 && errno == ENOMEM)
-			return -1;
+			if (bi > 0 && bases[bi] == prev)
+				continue;
+			prev = bases[bi];
+			lim = start + scan_span;
+			if ((uint64_t)lim > flash_size)
+				lim = (uint32_t)flash_size;
+			for (; !g_as.mounted &&
+			     (uint64_t)start + ASSET_HEADER_SIZE <= lim;
+			     start += bs) {
+				uint8_t magic[8];
+
+				if (x1600_nand_block_isbad &&
+				    x1600_nand_block_isbad(start))
+					continue;
+				if (asset_phys_read(start, magic,
+						    sizeof(magic)) != 0)
+					continue;
+				if (memcmp(magic, ASSET_MAGIC, 8) != 0)
+					continue;
+				rc = asset_try_base(start);
+				if (rc < 0 && errno == ENOMEM)
+					return -1;
+			}
+		}
+	}
+
+	/* 2. If neither slot matched, preserve the old generic behaviour:
+	 * block-aligned scan upward through the whole flash. */
+	if (!g_as.mounted) {
+		uint32_t start = (g_as.req_base / bs) * bs;
+
+		for (; !g_as.mounted &&
+		     (uint64_t)start + ASSET_HEADER_SIZE <= flash_size;
+		     start += bs) {
+			uint8_t magic[8];
+
+			if (x1600_nand_block_isbad &&
+			    x1600_nand_block_isbad(start))
+				continue;
+			if (asset_phys_read(start, magic, sizeof(magic)) != 0)
+				continue;
+			if (memcmp(magic, ASSET_MAGIC, 8) != 0)
+				continue;
+			rc = asset_try_base(start);
+			if (rc < 0 && errno == ENOMEM)
+				return -1;
+		}
 	}
 
 	if (!g_as.mounted) {
@@ -717,6 +848,12 @@ uint32_t hontoh_assetfs_get_base(void)
 
 void hontoh_assetfs_shutdown(void)
 {
+	int i;
+
+	for (i = 0; i < HONTOH_ASSET_MAX_FD; i++) {
+		free(g_fds[i].zbuf);
+		g_fds[i].zbuf = NULL;
+	}
 	asset_unmount();
 	memset(g_fds, 0, sizeof(g_fds));
 	memset(g_as.dirs, 0, sizeof(g_as.dirs));
@@ -749,7 +886,8 @@ static int asset_find_file(const char *full)
 
 	if (i < g_as.entry_count &&
 	    strcmp(asset_entry_path(i), full) == 0 &&
-	    g_as.entries[i].type == ASSET_TYPE_FILE)
+	    (g_as.entries[i].type == ASSET_TYPE_FILE ||
+	     g_as.entries[i].type == ASSET_TYPE_FILE_ZLIB))
 		return (int)i;
 	return -1;
 }
@@ -879,9 +1017,20 @@ int hontoh_assetfs_open(const char *path, int flags, int *out_fd)
 		return -1;
 	}
 
-	fd = asset_fd_alloc((uint32_t)e, 0);
-	if (fd < 0)
-		return -1;
+	{
+		uint8_t *zbuf = NULL;
+
+		if (g_as.entries[e].type == ASSET_TYPE_FILE_ZLIB &&
+		    asset_load_zlib(&g_as.entries[e], &zbuf) != 0)
+			return -1;
+		fd = asset_fd_alloc((uint32_t)e, 0);
+		if (fd < 0) {
+			free(zbuf);
+			return -1;
+		}
+		if (zbuf)
+			asset_fd_get(fd)->zbuf = zbuf;
+	}
 	*out_fd = fd;
 	return 1;
 }
@@ -890,9 +1039,8 @@ int hontoh_assetfs_read(int fd, void *buf, size_t count, ssize_t *out)
 {
 	struct asset_fd *f;
 	const struct asset_entry *e;
-	uint32_t avail, done = 0;
+	uint32_t avail;
 	uint8_t *p = (uint8_t *)buf;
-	uint32_t ps = 0;
 
 	if (!g_as.mounted)
 		return 0;
@@ -914,10 +1062,13 @@ int hontoh_assetfs_read(int fd, void *buf, size_t count, ssize_t *out)
 		return 1;
 	}
 
-	if (x1600_nand_page_size)
-		ps = x1600_nand_page_size();
-
 	e = &g_as.entries[f->entry];
+	if (e->type == ASSET_TYPE_FILE_ZLIB && f->zbuf != NULL) {
+		memcpy(p, f->zbuf + f->pos, count);
+		f->pos += count;
+		*out = (ssize_t)count;
+		return 1;
+	}
 	if (f->pos >= e->size) {
 		*out = 0;	/* EOF */
 		return 1;
@@ -926,28 +1077,12 @@ int hontoh_assetfs_read(int fd, void *buf, size_t count, ssize_t *out)
 	if (count > avail)
 		count = avail;
 
-	while (done < count) {
-		uint32_t logical = e->offset + f->pos;
-		uint32_t phys, chunk = count - done;
-		int rc;
-
-		/* one page at a time keeps the driver bounce cost bounded */
-		if (ps != 0u && chunk > ps)
-			chunk = ps;
-
-		if (asset_map_phys(logical, &phys) != 0) {
-			errno = EIO;
-			return -1;
-		}
-		rc = x1600_nand_read(phys, p + done, chunk);
-		if (rc != 0) {
-			errno = EIO;
-			return -1;
-		}
-		f->pos += chunk;
-		done += chunk;
+	if (asset_read_logical(e->offset + f->pos, p, count) != 0) {
+		errno = EIO;
+		return -1;
 	}
-	*out = (ssize_t)done;
+	f->pos += count;
+	*out = (ssize_t)count;
 	return 1;
 }
 
@@ -1004,6 +1139,8 @@ int hontoh_assetfs_close(int fd, int *rc)
 	f = asset_fd_get(fd);
 	if (!f)
 		return -1;
+	free(f->zbuf);
+	f->zbuf = NULL;
 	f->used = 0;
 	*rc = 0;
 	return 1;

@@ -56,10 +56,10 @@ init/final ~0), i.e. Python's `zlib.crc32`.
 | size | field    | meaning                                              |
 |------|----------|------------------------------------------------------|
 | u16  | path_len | path bytes, without NUL                              |
-| u16  | type     | 0 = file, 1 = directory (explicit, e.g. empty dirs)  |
+| u16  | type     | 0 = file, 1 = directory (explicit, e.g. empty dirs), 2 = zlib-compressed file (raw zlib stream at `offset`) |
 | u32  | offset   | absolute data offset in the image (files, 16-aligned)|
-| u32  | size     | file size (0 for directories, which have offset 0)   |
-| u32  | crc32    | CRC-32 of the file content (0 for directories)       |
+| u32  | size     | file size (uncompressed size for type 2; 0 for directories, which have offset 0) |
+| u32  | crc32    | CRC-32 of the uncompressed file content (0 for directories) |
 | ...  | path     | UTF-8 bytes, no leading `/`, no NUL stored           |
 
 Entry paths are stored **with the mount prefix** and no leading slash,
@@ -73,7 +73,15 @@ packer only writes explicit directory entries for empty directories.
 ### Data area
 
 Each file's bytes sit at its 16-aligned `offset`, in entry order.
-Gaps between files are zero-filled (they count towards `data_crc32`).
+Type-2 entries store a raw zlib stream (zlib header + deflate data +
+adler32) at `offset`; `size` and `crc32` still describe the
+**uncompressed** content.  The packer only stores a compressed copy when
+it actually wins space (`--compress-max-size N`: files up to N bytes are
+considered; `mk_rtos_rootfs.sh` uses 700,000, i.e. files <= 700 KiB).
+On device, a type-2 file is inflated once at open with miniz `tinfl`
+into a heap buffer of its uncompressed size, which serves the fd's
+reads and is freed at close.  Gaps between files are zero-filled (they
+count towards `data_crc32`).
 
 ### Integrity
 
@@ -82,8 +90,9 @@ Gaps between files are zero-filled (they count towards `data_crc32`).
 * per-file CRCs and the optional whole-data CRC are **not** verified on
   the normal read path (the SPI-NAND's ECC already protects data; a
   full verify costs one whole-image read).  `mk_asset_image.py
-  --verify IMAGE` checks every CRC offline and `--list` prints the
-  table.  The packer computes all CRCs at build time.
+  --verify IMAGE` checks every CRC offline, inflates every type-2
+  entry, and `--list` prints the table.  The packer computes all CRCs
+  at build time.
 
 ## NAND / partition assumptions
 
@@ -93,15 +102,19 @@ Hardware (all from the stock firmware / SDK, verified sources):
   IRQ 7 unused - the driver polls with `x1600_ost_now_us()` deadlines).
 * Clock: CLKGR0 bit 2 gate; CGU register `CPM_SFCCDR` (0x74), mux bits
   [31:30] (0=APLL 1=MPLL 2=EPLL 3=extal 24 MHz), CE bit 27, busy bit
-  28, stop bit 29, divider bits [7:0] = value + 1.  The driver selects
-  MPLL with a divider for **200 MHz** (U-Boot `CONFIG_SFC_NAND_RATE`,
-  stock dts `sfc-init-frequency`) and sets the sample delay to 180 deg
-  at >= 200 MHz, like U-Boot's `sfc_clk_set()`.
+  28, stop bit 29, divider bits [7:0] = value + 1.  The driver **reads
+  the SFC clock the SPL already programmed in `CPM_SFCCDR` and keeps
+  it (100 MHz on V1)** instead of reprogramming to 200 MHz: the SPL
+  brought the flash up at that rate and just read the kernel uImage
+  through this exact setup, so keeping it avoids PLL/divider mismatch
+  on real hardware.  The 180 deg sample delay is only applied if the
+  observed rate is >= 200 MHz (U-Boot `sfc_clk_set()` behaviour).
 * Pins **PC17..PC22, UAE function 0** - stock dts `sfc-pin` group
   `sfc-pc`: `ingenic,pinmux = <&gpc 17 22>`, `pinmux-funcsel = <0>`.
   (The cloner config's `sfc,pc17-22,2` third field does not match the
-  dts; the dts is what the stock kernel applied, and U-Boot never
-  re-programs these pins - the BootROM/SPL leaves them in SFC mode.)
+  dts; the dts is what the stock kernel applied.  The driver
+  re-asserts function 0 on init - the BootROM/SPL leaves them in SFC
+  mode.)
 * SPI-NAND identification: `RDID` (0x9F, plus an 8-dummy-clock
   variant), matched against the vendor parameter tables ported from
   U-Boot `nand_device/`: GigaDevice (0xC8, 15 devices), Winbond (0xEF,
@@ -118,21 +131,34 @@ Hardware (all from the stock firmware / SDK, verified sources):
 
 ### Placement
 
-The archive is a flat image flashed into a NAND partition.  Default
-base offset: **0x900000** (9 MiB) = 1 MiB boot + 8 MiB kernel of the
-stock `mtdparts=nand:1M(boot),8M(kernel),40M(rootfs),-(data)` layout,
-i.e. the start of the 40 MiB rootfs partition.  On A/B units (kernel,
-kernel2, rootfs, rootfs2, ota, data) the live arrangement differs -
-override it in code with `hontoh_assetfs_set_base(byte_off)` or just
-rely on the scan.
+The archive is a flat image flashed into a NAND rootfs partition.
+Verified V1 bases (from the actual cloner partition table,
+`hiby_x1600e_ota_sfc_nand_lpddr2_linux.cfg`):
+
+* `HONTOH_ASSET_BASE_DEFAULT` = **`0x580000`** — start of the 45 MiB
+  `rootfs` slot (A);
+* `HONTOH_ASSET_BASE_ROOTFS2` = **`0x3780000`** — start of the 24 MiB
+  `rootfs2` slot (B), which the A/B updater also uses.
+
+The archive must fit **24 MiB** (`0x01800000` = 25,165,824 bytes)
+because the updater alternates the two rootfs slots;
+`mk_rtos_rootfs.sh` and `pack_rtos_upt.sh` enforce the limit.  The
+current archive is ~23,767,136 bytes (37 zlib-compressed entries).
+A custom base can be set with `hontoh_assetfs_set_base(byte_off)`;
+otherwise init uses the defaults plus the scan.
 
 Mount procedure (`hontoh_assetfs_init()`, called from
-`hontoh_fs_init()`):
+`hontoh_fs_init()` **before** the SD/FatFs volume mount):
 
-1. try the configured base (default 0x900000, block-aligned);
-2. if no valid header is there, scan 128 KiB-aligned block starts
-   upward through the whole chip for `HONTOHAS` + valid header CRC,
-   skipping factory-bad blocks.  The first valid candidate wins.
+1. try the configured base (`hontoh_assetfs_set_base()` value, default
+   `0x580000`), then the rootfs2 base `0x3780000`.  Each candidate is
+   scanned block-aligned upward within the slot start (a 1.5 MiB span
+   covers any realistic bad-block run at the partition start),
+   skipping factory-bad blocks, for `HONTOHAS` + valid header CRC;
+2. if neither slot matched, fall back to the generic behaviour:
+   block-aligned scan upward through the whole chip for `HONTOHAS` +
+   valid header CRC, skipping factory-bad blocks.  The first valid
+   candidate wins.
 
 ### Bad blocks
 
@@ -170,23 +196,33 @@ nandwrite -p /dev/mtd2 build/assets.img     # skips bad blocks
 ```
 
 * the image replaces the Linux rootfs content in that partition; keep
-  it below the partition size (the packer refuses > 40 MiB).
+  it at or below **24 MiB** (25,165,824 bytes) — the size of the
+  smaller `rootfs2` A/B slot the updater may target.  The packer
+  refuses larger images (`MAX_IMAGE`), and
+  `rtos/scripts/mk_rtos_rootfs.sh` / `sonix-packer/pack_rtos_upt.sh`
+  re-check the limit.
+* `--compress-max-size N` zlib-compresses files up to N bytes when
+  smaller, storing them as type-2 entries (`mk_rtos_rootfs.sh` uses
+  700000).  Compression is what brings the current stock resource
+  tree under the 24 MiB limit.
 * `--build-time <unix>` stamps mtimes; the default 0 keeps builds
   byte-identical (checked by the selftest's determinism case).
 * `--no-data-crc` drops the whole-data CRC for faster builds of very
   large archives (per-file CRCs are always written).
 * the updater flow follows rtos/docs/BOOT.md: the archive is data, not
-  bootable - it can live in the `rootfs` slot pair without touching
-  the kernel slots, and `mtd_check_size` sizing rules apply.
+  bootable - it is installed into the `rootfs`/`rootfs2` slot pair
+  without touching the kernel slots, and `mtd_check_size` sizing rules
+  apply.
 
 ## VFS integration (rtos/src/fs/vfs.c)
 
 Additive only; with no archive mounted every path behaves exactly as
 before (falls through to FatFs and the card):
 
-* `hontoh_fs_init()` calls the weak `hontoh_assetfs_init()` hook after
-  the volume mount (also on the no-card path - assets do not need the
-  SD card).
+* `hontoh_fs_init()` calls the weak `hontoh_assetfs_init()` hook
+  **before** the FatFs volume mount (and also on the no-card path -
+  assets do not need the SD card): the UI fonts/languages live on NAND
+  and must be available even if the card is absent or slow to enumerate.
 * **Claim rule**: a path is served from the archive when the archive is
   mounted and the normalized absolute path equals the mount prefix or
   lives under it **and** the path exists in the table (file, explicit
@@ -218,9 +254,12 @@ before (falls through to FatFs and the card):
 ## Performance
 
 * init: NAND probe (reset + 2 RDID attempts) + header read + table
-  read + CRC - a handful of page reads; the bad-block scan only runs
-  when the default offset has no archive (one 2 KiB page read per
-  128 KiB block, ~0.2 ms each, bounded by the chip size).
+  read + CRC - a handful of page reads; the base search only reads the
+  first page of each block around the two rootfs bases (one 2 KiB page
+  read per 128 KiB block, ~0.2 ms each), and the whole-chip scan only
+  runs when neither rootfs slot holds a valid archive.
+* type-2 (zlib) entries cost one inflate into a heap buffer at open;
+  reads afterwards come from that RAM copy and touch NAND no further.
 * after init the whole entry table is cached in heap (cap 64 KiB,
   ~1000 entries with long paths); lookups are binary searches over
   RAM, reads translate logical->physical with the memoised block map
@@ -241,7 +280,9 @@ before (falls through to FatFs and the card):
 * 64 asset fds and 8 directory streams max; no `fdopendir` on asset
   fds (they are regular files), no `mmap`.
 * `off_t` is 32-bit - files > 2 GiB-1 are impossible anyway (the
-  archive itself is capped at 40 MiB by the packer).
+  archive is capped at 24 MiB by the rootfs2 A/B slot limit).
+* an open type-2 (zlib) entry holds a heap buffer of its uncompressed
+  size for the fd's lifetime (inflated once at open).
 * timestamps come from the archive's `build_time` field; there is no
   per-file mtime in the format.
 * implicit directories mean `readdir` synthesizes names; there is no

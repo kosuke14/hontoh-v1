@@ -340,14 +340,16 @@ int x1600_lcd_slcd_data_begin(void)
 }
 
 /* Push one RGB565 pixel into the SLCD data FIFO.  FMT_EN must already
- * be set (x1600_lcd_slcd_data_begin).  On a BUSY timeout the transfer
- * is dropped; the caller can keep streaming (each call re-checks). */
-void x1600_lcd_slcd_pixel(uint16_t px)
+ * be set (x1600_lcd_slcd_data_begin).  Returns 0 on success, -1 on BUSY
+ * timeout so callers can abort the frame instead of paying the timeout
+ * once per pixel (a dead/stopped SLCD would otherwise stall for minutes). */
+int x1600_lcd_slcd_pixel(uint16_t px)
 {
     if (x1600_lcd_slcd_wait_idle(20000u) != 0)
-        return;
+        return -1;
 
     dpu_wr(DPU_DC_SLCD_REG_IF, SLCD_REG_FLAG_DATA | (uint32_t)px);
+    return 0;
 }
 
 /* Restore the engine to command/parameter mode after a pixel stream. */

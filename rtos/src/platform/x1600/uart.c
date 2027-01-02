@@ -5,7 +5,7 @@
  * the scratch register (kernel early_printk.c probes all four UARTs for
  * that value). When found, use that port as-is; otherwise fall back to
  * UART2 on the V1 console pins (PB0 TX / PB1 RX, function 1, per stock
- * dts uart2-pb) at 115200 8N1 from the CPM APB clock.
+ * dts uart2-pb) at 3,000,000 8N1 from the CPM APB clock.
  *
  * UART input clock = gate_uartN parent = div_apb (clk-x1600.c), baud =
  * apb_hz / (16 * divisor) with UME sample mode at UMR = 16.
@@ -13,7 +13,7 @@
 #include "hontoh/platform.h"
 #include "x1600_regs.h"
 
-#define UART_CONSOLE_BAUD   115200u
+#define UART_CONSOLE_BAUD   3000000u	/* V1 U-Boot/kernel console=ttyS2,3000000n8 */
 #define UART_FB_PORT        2u      /* V1 fallback: UART2 */
 
 static volatile uint32_t *uart_base; /* kseg1, word-indexed regs */
@@ -81,7 +81,16 @@ void x1600_uart_early_init(void)
     x1600_cpm_enable_gate(X1600_GATE_UART2);
     x1600_cpm_enable_gate(X1600_GATE_UART3);
 
+    /* The V1 console is UART2; prefer its U-Boot scratch marker first so
+     * a stale marker on another UART cannot steal the console. */
+    if (x1600_rd32(X1600_UART2_BASE + X1600_UART_SCR) == X1600_UBOOT_SCR) {
+        uart_base = x1600_reg32(X1600_UART2_BASE);
+        uart_ready = 1u;
+        return;
+    }
     for (i = 0u; i < X1600_NR_UART; i++) {
+        if (i == 2u)
+            continue;
         if (x1600_rd32(phys[i] + X1600_UART_SCR) == X1600_UBOOT_SCR) {
             uart_base = x1600_reg32(phys[i]);
             uart_ready = 1u;
@@ -95,13 +104,19 @@ void x1600_uart_early_init(void)
 
 void x1600_uart_putc(char c)
 {
+    uint32_t spin = 200000u;
+
     if (!uart_ready)
         x1600_uart_early_init();
 
-    /* Wait for transmitter (shift reg + holding) empty. */
+    /* Wait for transmitter (shift reg + holding) empty, but never hang
+     * here: console output is diagnostic only and must not stop the boot
+     * (stage-1's LED/panel splash) if the UART clock is missing or wrong. */
     while ((uart_rd(X1600_UART_LSR) & (X1600_LSR_THRE | X1600_LSR_TEMT)) !=
-           (X1600_LSR_THRE | X1600_LSR_TEMT))
-        ;
+           (X1600_LSR_THRE | X1600_LSR_TEMT)) {
+        if (--spin == 0u)
+            break;
+    }
     uart_wr(X1600_UART_RX, (uint8_t)c);
 }
 

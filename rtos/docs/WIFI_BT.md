@@ -197,8 +197,8 @@ Target layout inside the HONTOHAS1 rootfs archive (served by assetfs):
 | `aic/aic_userconfig_8800d80*.txt`, `aic_powerlimit*.txt` | ~14 KB | regulatory config |
 
 Totals: BCM set 991 565 B (~0.95 MiB), AIC set 2 725 132 B (~2.6 MiB),
-both ~3.6 MiB against a 40 MiB rootfs partition that currently carries a
-32.4 MB image (fits, but wasteful before the data path exists).
+both ~3.6 MiB against the 24 MiB A/B rootfs archive slot that currently
+carries a ~23.77 MB archived player+resource image (would exceed the slot).
 
 `scripts/mk_rtos_rootfs.sh` stages them only with `RTOS_WIFI_FW=1`
 (`RTOS_WIFI_FW_SRC` defaults to the stock dump path; warnings print when

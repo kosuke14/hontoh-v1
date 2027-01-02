@@ -46,12 +46,18 @@ extern "C" {
 #define HONTOH_ASSET_FD_BASE	12288
 #define HONTOH_ASSET_MAX_FD	64
 
-/* Default base offset of the archive in NAND (bytes).  0x900000 = 1 MiB
- * boot + 8 MiB kernel, i.e. the start of the stock 40 MiB rootfs
- * partition (mtdparts "1M(boot),8M(kernel),40M(rootfs),-(data)").  With
- * A/B kernel+rootfs layouts the active slot arrangement differs; use
- * hontoh_assetfs_set_base() or rely on the block-aligned magic scan. */
-#define HONTOH_ASSET_BASE_DEFAULT 0x00900000u
+/* Default base offset of the archive in NAND (bytes).  Verified from the
+ * TempoTec V1 cloner partition table:
+ *   uboot   0x0000000 .. 0x0080000
+ *   kernel  0x0080000 .. 0x0580000
+ *   rootfs  0x0580000 .. 0x3280000  (45 MiB)  <- main slot
+ *   kernel2 0x3280000 .. 0x3780000
+ *   rootfs2 0x3780000 .. 0x4f80000  (24 MiB)  <- A/B recovery slot
+ *   ota     0x4f80000 .. 0x5000000
+ * The OTA updater alternates rootfs/rootfs2, so init tries both bases
+ * (and scans for factory-bad blocks), not the old generic 0x900000. */
+#define HONTOH_ASSET_BASE_DEFAULT 0x00580000u
+#define HONTOH_ASSET_BASE_ROOTFS2 0x03780000u
 
 /*
  * Probe the NAND for the HONTOHAS1 archive and mount it.  Idempotent:

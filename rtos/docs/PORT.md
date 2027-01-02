@@ -37,8 +37,9 @@ No libgcc is linked; the port provides `__udivdi3`/`__umoddi3`
 used anywhere (and `-msoft-float` is not passed because this sysroot only
 ships hard-float headers; no FP code is generated either way).
 
-The image is loaded by U-Boot `bootm` at physical 0x80F00000 (entry ==
-load address, kseg0 alias used).  `.text.boot` sits at 0x80F00000, the
+The image is direct-booted by the V1 on-NAND SPL at physical 0x80F00000
+(entry == load address, kseg0 alias used; the SPL reads the uImage to
+`ih_load-64` and jumps to `ih_ep`).  `.text.boot` sits at 0x80F00000, the
 exception vector page at the next 4 KiB boundary (0x80F10000 in a minimal
 build; `_exception_vector` moves with the layout — `startup.S` and
 `tron_port_timer_start()` both take it from the linker script).
@@ -177,5 +178,5 @@ These stubs are temporary development aids and are never committed.
   on tick; `tk_rot_rdq` relies on the same mechanism.
 * The tick is the only interrupt source; device drivers will extend
   `tron_port_trap`'s interrupt branch.
-* Cache state is left exactly as U-Boot configured it (16 KiB I/D);
-  no cache management is performed.
+* Cache state is left as the SPL configured it (16 KiB I/D); the player
+  installer and stage-1 flush/invalidate with the SDK cache sequence.

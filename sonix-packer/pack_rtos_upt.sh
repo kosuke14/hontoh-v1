@@ -6,7 +6,8 @@
 # (resources + gzip player).  Every other member of the stock update
 # (ota_config.in, ota_release.in, ota_compatibility.in, ota_v0.ok) is kept
 # byte-for-byte.  The stock Linux updater flashes the chunks unchanged, so
-# after the reboot U-Boot runs the RTOS stage-1 loader (see rtos/docs/BOOT.md).
+# after the reboot the on-NAND SPL direct-boots the RTOS stage-1 loader (see
+# rtos/docs/BOOT.md and rtos/docs/V1_BOOT_SPEC.md).
 #
 # Usage: sonix-packer/pack_rtos_upt.sh [out.upt]
 # Inputs (override via env):
@@ -21,7 +22,7 @@ TEMPLATE="${RTOS_UPT_TEMPLATE:-$SCRIPT_DIR/v1_original.upt}"
 STAGE1="${RTOS_STAGE1:-$REPO_DIR/rtos/loader/build/stage1.uImage}"
 ROOTFS="${RTOS_ROOTFS:-$REPO_DIR/rtos/build-player/rootfs.img}"
 OUT="${1:-$SCRIPT_DIR/v1_rtos.upt}"
-MAX_ROOTFS="${RTOS_ROOTFS_PART_MAX:-41943040}"
+MAX_ROOTFS="${RTOS_ROOTFS_PART_MAX:-25165824}"	# 24 MiB rootfs2 (A/B) slot
 
 for f in "$TEMPLATE" "$STAGE1" "$ROOTFS"; do
 	[ -f "$f" ] || { echo "pack_rtos_upt: missing $f" >&2; exit 2; }

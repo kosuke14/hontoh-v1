@@ -27,10 +27,11 @@ Archive layout (all integers little-endian):
 
   entry table (entry_count records, back to back)
     u16 path_len   bytes, without NUL
-    u16 type       0 = file, 1 = directory
+    u16 type       0 = file, 1 = directory,
+                   2 = zlib-compressed file (raw zlib stream at offset)
     u32 offset     absolute offset in the image (16-aligned)
-    u32 size       file size
-    u32 crc32      CRC-32 of the file content (0 for directories)
+    u32 size       file size (uncompressed size for type 2)
+    u32 crc32      CRC-32 of the (uncompressed) file content
     u8  path       UTF-8, no leading '/'; stored relative to the image
                    root with the mount prefix prepended, e.g.
                    "usr/resource/sonix/fonts/Neon.ttf"
@@ -60,12 +61,13 @@ HEADER_SIZE = 64
 ALIGN = 16
 TYPE_FILE = 0
 TYPE_DIR = 1
+TYPE_FILE_ZLIB = 2
 FLAG_DATA_CRC = 1
 
 MAX_PATH = 500
 MAX_ENTRIES = 4096
 MAX_TABLE = 65536
-MAX_IMAGE = 0x02800000  # 40 MiB: the stock rootfs partition
+MAX_IMAGE = 0x01800000  # 24 MiB: smallest stock rootfs slot (rootfs2, A/B)
 
 
 def align_up(v, a=ALIGN):
@@ -108,7 +110,8 @@ def normalize_rel(rel):
     return "/".join(parts)
 
 
-def build_archive(root, prefix, out_path, build_time=0, with_data_crc=True):
+def build_archive(root, prefix, out_path, build_time=0, with_data_crc=True,
+                  compress_max_size=0):
     prefix = prefix.strip()
     if not prefix.startswith("/"):
         die("--prefix must be an absolute VFS path (e.g. /usr/resource)")
@@ -125,7 +128,7 @@ def build_archive(root, prefix, out_path, build_time=0, with_data_crc=True):
 
     files, empty_dirs = walk_files(root)
 
-    entries = []  # (type, path_bytes, offset, size, crc, payload)
+    entries = []  # [type, path_bytes, offset, size, crc, stored_data]
     for full, rel in files:
         rel_norm = normalize_rel(rel)
         if not rel_norm:
@@ -136,8 +139,16 @@ def build_archive(root, prefix, out_path, build_time=0, with_data_crc=True):
             die("path too long (%d bytes): %s" % (len(stored), stored))
         with open(full, "rb") as f:
             payload = f.read()
-        entries.append([TYPE_FILE, stored, 0, len(payload),
-                        crc32(payload), payload])
+        etype = TYPE_FILE
+        blob = payload
+        if compress_max_size and 0 < len(payload) <= compress_max_size:
+            packed = zlib.compress(payload, 9)
+            # Only store a compressed copy when it actually wins.
+            if len(packed) + 16 < len(payload):
+                etype = TYPE_FILE_ZLIB
+                blob = packed
+        entries.append([etype, stored, 0, len(payload),
+                        crc32(payload), blob])
 
     for rel in empty_dirs:
         rel_norm = normalize_rel(rel)
@@ -169,10 +180,10 @@ def build_archive(root, prefix, out_path, build_time=0, with_data_crc=True):
     data_offset = align_up(table_offset + table_size)
     off = data_offset
     for e in entries:
-        if e[0] == TYPE_FILE:
+        if e[0] in (TYPE_FILE, TYPE_FILE_ZLIB):
             off = align_up(off)
             e[2] = off
-            off += e[3]
+            off += len(e[5])
     total_size = align_up(off)
 
     if total_size > MAX_IMAGE:
@@ -201,8 +212,8 @@ def build_archive(root, prefix, out_path, build_time=0, with_data_crc=True):
     image[0:HEADER_SIZE] = hdr
     image[table_offset:table_offset + table_size] = table
     for e in entries:
-        if e[0] == TYPE_FILE:
-            image[e[2]:e[2] + e[3]] = e[5]
+        if e[0] in (TYPE_FILE, TYPE_FILE_ZLIB):
+            image[e[2]:e[2] + len(e[5])] = e[5]
 
     if with_data_crc:
         dcrc = crc32(image[data_offset:total_size])
@@ -218,9 +229,11 @@ def build_archive(root, prefix, out_path, build_time=0, with_data_crc=True):
         f.write(image)
 
     data_bytes = total_size - data_offset
-    print("entries    : %d (%d files, %d dirs)" %
-          (len(entries), sum(1 for e in entries if e[0] == TYPE_FILE),
-           sum(1 for e in entries if e[0] == TYPE_DIR)))
+    nfiles = sum(1 for e in entries if e[0] in (TYPE_FILE, TYPE_FILE_ZLIB))
+    nz = sum(1 for e in entries if e[0] == TYPE_FILE_ZLIB)
+    print("entries    : %d (%d files, %d dirs, %d compressed)" %
+          (len(entries), nfiles,
+           sum(1 for e in entries if e[0] == TYPE_DIR), nz))
     print("table      : offset %d, %d bytes" % (table_offset, table_size))
     print("data       : offset %d, %d bytes" % (data_offset, data_bytes))
     print("total size : %d bytes (%.1f KiB)" % (total_size, total_size / 1024))
@@ -278,7 +291,7 @@ def parse_archive(data):
             raise ValueError("bad entry at %d" % pos)
         path = bytes(table[pos:pos + path_len])
         pos += path_len
-        if etype > TYPE_DIR:
+        if etype > TYPE_FILE_ZLIB:
             raise ValueError("bad entry type")
         if path.startswith(b"/"):
             raise ValueError("path with leading slash")
@@ -287,6 +300,10 @@ def parse_archive(data):
         if etype == TYPE_FILE and (offset < data_offset or
                                    offset + size > total_size):
             raise ValueError("entry %s out of data bounds" %
+                             path.decode("utf-8", "replace"))
+        if etype == TYPE_FILE_ZLIB and (offset < data_offset or
+                                        offset >= total_size or size == 0):
+            raise ValueError("compressed entry %s out of data bounds" %
                              path.decode("utf-8", "replace"))
         entries.append({"path": path, "type": etype, "offset": offset,
                         "size": size, "crc": ecrc})
@@ -308,10 +325,30 @@ def verify_archive(path):
     for e in arc["entries"]:
         if e["type"] == TYPE_FILE:
             blob = data[e["offset"]:e["offset"] + e["size"]]
-            if crc32(blob) != e["crc"]:
-                print("  CRC MISMATCH: %s" %
-                      e["path"].decode("utf-8", "replace"))
+        elif e["type"] == TYPE_FILE_ZLIB:
+            obj = zlib.decompressobj()
+            try:
+                blob = obj.decompress(data[e["offset"]:])
+                blob += obj.flush()
+            except zlib.error:
+                blob = None
+            if blob is None or not obj.eof:
                 bad += 1
+                print("  INFLATE ERROR: %s" %
+                      e["path"].decode("utf-8", "replace"))
+                continue
+            if len(blob) != e["size"]:
+                bad += 1
+                print("  SIZE MISMATCH: %s (%d != %d)" %
+                      (e["path"].decode("utf-8", "replace"),
+                       len(blob), e["size"]))
+                continue
+        else:
+            continue
+        if crc32(blob) != e["crc"]:
+            print("  CRC MISMATCH: %s" %
+                  e["path"].decode("utf-8", "replace"))
+            bad += 1
     if bad:
         die("verify failed: %d file CRC mismatches" % bad)
     prefix = data[HEADER_SIZE + 16:HEADER_SIZE + 16 + arc["prefix_len"]]
@@ -324,7 +361,12 @@ def verify_archive(path):
 def list_archive(path):
     arc = verify_archive(path)
     for e in arc["entries"]:
-        kind = "d" if e["type"] == TYPE_DIR else "-"
+        if e["type"] == TYPE_DIR:
+            kind = "d"
+        elif e["type"] == TYPE_FILE_ZLIB:
+            kind = "z"
+        else:
+            kind = "-"
         print("%s %10d  %08x  %s" %
               (kind, e["size"], e["crc"],
                e["path"].decode("utf-8", "replace")))
@@ -426,6 +468,28 @@ def selftest():
         with open(img2, "rb") as f:
             check("deterministic rebuild", f.read() == data)
 
+        # compressed entries (type 2): pack, verify, parse roundtrip
+        zroot = os.path.join(tmp, "zroot")
+        zimg = os.path.join(tmp, "zassets.img")
+        os.makedirs(os.path.join(zroot, "data"))
+        with open(os.path.join(zroot, "data", "repeat.bin"), "wb") as f:
+            f.write(b"compress-me-" * 4096)
+        zsize = build_archive(zroot, "/usr/resource", zimg,
+                              build_time=1700000000,
+                              compress_max_size=1024 * 1024)
+        with open(zimg, "rb") as f:
+            zdata = f.read()
+        zarc = parse_archive(zdata)
+        ze = zarc["entries"][0]
+        check("zlib entry is stored compressed",
+              ze["type"] == TYPE_FILE_ZLIB and
+              zsize < len(b"compress-me-" * 4096))
+        zobj = zlib.decompressobj()
+        zblob = zobj.decompress(zdata[ze["offset"]:]) + zobj.flush()
+        check("zlib entry roundtrip",
+              zobj.eof and zblob == b"compress-me-" * 4096 and
+              crc32(zblob) == ze["crc"])
+
     print("selftest %s" % ("PASSED" if ok else "FAILED"))
     return 0 if ok else 1
 
@@ -444,6 +508,10 @@ def main():
                          "(default 0 = deterministic)")
     ap.add_argument("--no-data-crc", action="store_true",
                     help="skip the whole-data CRC (header flag 0)")
+    ap.add_argument("--compress-max-size", type=lambda x: int(x, 0),
+                    default=0,
+                    help="zlib-compress files up to this many bytes when "
+                         "it makes them smaller (default 0 = off)")
     ap.add_argument("--verify", metavar="IMAGE",
                     help="verify an existing image and exit")
     ap.add_argument("--list", metavar="IMAGE",
@@ -464,7 +532,8 @@ def main():
         ap.error("--root and --out are required (or use --selftest)")
     build_archive(args.root, args.prefix, args.out,
                   build_time=args.build_time,
-                  with_data_crc=not args.no_data_crc)
+                  with_data_crc=not args.no_data_crc,
+                  compress_max_size=args.compress_max_size)
 
 
 if __name__ == "__main__":

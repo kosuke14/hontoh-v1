@@ -155,7 +155,7 @@
 #define SFCCDR_MUX_SFT		30u
 #define SFCCDR_DIV_MSK		0xffu
 
-#define SFC_NAND_RATE_HZ	200000000u	/* x1600_base_common.h */
+#define SFC_NAND_RATE_HZ	100000000u	/* V1 SPL/Halley6 CONFIG_SFC_NAND_RATE */
 
 /* ---- CDT (command description table) ------------------------------------- */
 
@@ -741,50 +741,37 @@ static uint32_t sfc_pll_hz(uint32_t pcr_phys)
 }
 
 /*
- * Program SFCCDR for `rate` from MPLL (U-Boot clk_set_rate + get_cgu_rate
- * math; the SFC CGU register is CPM_SFCCDR).  Returns the achieved rate.
- * When the MPLL rate cannot be read, U-Boot's existing programming is
- * kept and the current rate is computed from the register instead.
+ * Read the SFC clock the SPL/U-Boot already programmed in CPM_SFCCDR.
+ * Do not rewrite it from the loader: the SPL brought the flash up at
+ * 100 MHz and has just read the kernel uImage through this exact setup,
+ * so keeping it avoids any PLL/divider mismatch on real hardware.
  */
-static uint32_t sfc_clk_set(uint32_t rate)
+static uint32_t sfc_clk_get(void)
 {
-	uint32_t mpll = sfc_pll_hz(X1600_CPMPCR);
-	uint32_t reg, div = 0, actual;
+	uint32_t reg = x1600_rd32(X1600_CPM_SFCCDR);
+	uint32_t actual;
+	uint32_t rate;
 
-	if (mpll == 0u) {
-		reg = x1600_rd32(X1600_CPM_SFCCDR);
-		switch ((reg >> SFCCDR_MUX_SFT) & 0x3u) {
-		case 0u:
-			actual = sfc_pll_hz(X1600_CPAPCR);
-			break;
-		case 1u:
-			actual = mpll;	/* unknown, use 0 */
-			break;
-		case 2u:
-			actual = sfc_pll_hz(X1600_CPM_CPEPCR);
-			break;
-		default:
-			actual = X1600_EXTAL_HZ;
-			break;
-		}
-		if (actual == 0u)
-			actual = SFC_NAND_RATE_HZ;	/* best effort */
-		return actual / ((reg & SFCCDR_DIV_MSK) + 1u);
+	switch ((reg >> SFCCDR_MUX_SFT) & 0x3u) {
+	case 0u:
+		actual = sfc_pll_hz(X1600_CPAPCR);
+		break;
+	case 1u:
+		actual = sfc_pll_hz(X1600_CPMPCR);
+		break;
+	case 2u:
+		actual = sfc_pll_hz(X1600_CPM_CPEPCR);
+		break;
+	default:
+		actual = X1600_EXTAL_HZ;
+		break;
 	}
-
-	if (mpll > rate)
-		div = ((mpll + rate - 1u) / rate) - 1u;
-	if (div > 0xffu)
-		div = 0xffu;
-
-	reg = x1600_rd32(X1600_CPM_SFCCDR);
-	reg &= ~(SFCCDR_DIV_MSK | SFCCDR_STOP | (3u << SFCCDR_MUX_SFT));
-	reg |= (1u << SFCCDR_MUX_SFT) | SFCCDR_CE | div;	/* mux = MPLL */
-	x1600_wr32(X1600_CPM_SFCCDR, reg);
-	while (x1600_rd32(X1600_CPM_SFCCDR) & SFCCDR_BUSY)
-		;
-
-	return mpll / (div + 1u);
+	if (actual == 0u)
+		return SFC_NAND_RATE_HZ;
+	rate = actual / ((reg & SFCCDR_DIV_MSK) + 1u);
+	if (rate == 0u || rate > 200000000u)
+		return SFC_NAND_RATE_HZ;
+	return rate;
 }
 
 /* DEV_CONF hold/setup/interval timing, port of set_flash_timing(). */
@@ -1497,7 +1484,7 @@ static int nand_deal_ecc_status(uint8_t ecc_status)
 
 /* ---- identification (jz_sfc_nand_try_id) ------------------------------------------------ */
 
-static int sfc_nand_try_id(void)
+static int sfc_nand_try_id(int use_dmy)
 {
 	static uint32_t id_buf4;
 	uint8_t id_buf[3];
@@ -1508,7 +1495,7 @@ static int sfc_nand_try_id(void)
 
 	memset(&x, 0, sizeof(x));
 	id_buf4 = 0;
-	x.cmd_index = NAND_TRY_ID;
+	x.cmd_index = use_dmy ? NAND_TRY_ID_DMY : NAND_TRY_ID;
 	x.rowaddr = 0;
 	x.dataen = ENABLE;
 	x.datalen = 3;
@@ -1580,9 +1567,9 @@ int x1600_nand_init(void)
 	if (g_nand.ready)
 		return 0;
 
-	/* Clock gate + CGU: SFCCDR mux/div for 200 MHz. */
+	/* Clock gate; keep the SPL-programmed 100 MHz SFCCDR. */
 	x1600_cpm_enable_gate(X1600_GATE_SFC);
-	g_nand.rate_hz = sfc_clk_set(SFC_NAND_RATE_HZ);
+	g_nand.rate_hz = sfc_clk_get();
 
 	/* Pins: PC17..PC22, UAE function 0 (stock dts sfc-pin funcsel 0). */
 	{
@@ -1615,14 +1602,25 @@ int x1600_nand_init(void)
 			return XNAND_EIO;
 	}
 
-	/* Identify (two RDID variants, 500 us apart, per U-Boot). */
-	ret = sfc_nand_try_id();
-	if (ret == XNAND_ENODEV) {
-		uint64_t dl = sfc_deadline(500u);
+	/* Identify: try RDID and the dummy-byte variant, 500 us apart,
+	 * exactly like U-Boot jz_sfc_nand_try_id(). */
+	{
+		int i;
 
-		while (!sfc_timed_out(dl))
-			;
-		ret = sfc_nand_try_id();
+		ret = XNAND_ENODEV;
+		for (i = 0; i < 2; i++) {
+			ret = sfc_nand_try_id(i);
+			if (ret == 0)
+				break;
+			if (ret != XNAND_ENODEV)
+				break;
+			{
+				uint64_t dl = sfc_deadline(500u);
+
+				while (!sfc_timed_out(dl))
+					;
+			}
+		}
 	}
 	if (ret)
 		return ret;

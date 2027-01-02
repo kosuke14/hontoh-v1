@@ -234,20 +234,27 @@ static int i2c_hw_write_segment(struct i2c_hw_bus *b, const uint8_t *buf,
 				size_t len, int end_stop)
 {
 	uint32_t timeout = i2c_deadline_us(len, b->hz);
-	uint64_t start;
+	uint64_t start = x1600_ost_now_us();
 	size_t i;
 	int ret;
 
 	(void)i2c_rd(b, I2C_CTXABRT);
 	i2c_wr(b, I2C_TXTL, 0u);
 
-	/* Fill the TX FIFO, throttling on TFNF (never write it full). */
+	/* Fill the TX FIFO, throttling on TFNF (never write it full).  The
+	 * whole segment shares one deadline, so a stuck controller cannot
+	 * multiply the timeout by the byte count. */
 	for (i = 0; i < len; i++) {
 		uint32_t dc = buf[i];
+		uint32_t remain;
+		uint64_t now = x1600_ost_now_us();
 
 		if (end_stop && i + 1u == len)
 			dc |= I2C_DC_STP;
-		ret = i2c_wait(b, I2C_STA, I2C_STA_TFNF, 1, timeout);
+		if (now - start >= timeout)
+			return I2C_ERR_TIMEOUT;
+		remain = timeout - (uint32_t)(now - start);
+		ret = i2c_wait(b, I2C_STA, I2C_STA_TFNF, 1, remain);
 		if (ret != I2C_OK)
 			return I2C_ERR_TIMEOUT;
 		i2c_wr(b, I2C_DC, dc);
@@ -255,7 +262,6 @@ static int i2c_hw_write_segment(struct i2c_hw_bus *b, const uint8_t *buf,
 
 	/* Drained when the TX FIFO is empty; with STOP also wait for the
 	 * master to leave the bus (SDK waits for the stop/tx-emp irqs). */
-	start = x1600_ost_now_us();
 	for (;;) {
 		uint32_t sta, ab;
 

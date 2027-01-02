@@ -1,21 +1,16 @@
 /*
  * Hontoh RTOS stage-1 loader linker script.
  *
- * The loader executes from 0x83800000 after the 128-byte trampoline at
- * 0x80F00000 copies it there.  The player will later occupy
- * 0x80F00000..~0x82D00000, so the loader sits above it and below the boot
- * stack (0x83F00000).  A private heap at 0x83B00000..0x83E00000 serves the
- * asset table during loading only.
+ * Stage-1 loader: linked at 0x80F00000 (the V1 SPL kernel load/entry
+ * address) and limited to the 1 MiB gap before the player at 0x81000000.
+ * It executes from kseg0 there and inflates the gzip player to 0x81000000
+ * then flushes both caches and jumps there.  The boot stack lives at
+ * 0x83F00000; a private heap at 0x83B00000..0x83E00000 serves the asset
+ * table during loading only.
  */
 OUTPUT_ARCH(mips)
 ENTRY(_start)
 
-/*
- * Stage-1 loader: linked at 0x80F00000 (U-Boot kernel load/entry) and
- * limited to the 1 MiB gap before the player at 0x81000000.  It reads the
- * gzip player from the HONTOHAS1 NAND archive, inflates it to 0x81000000,
- * flushes both caches and jumps there.
- */
 MEMORY
 {
 	loader (rwx) : ORIGIN = 0x80F00000, LENGTH = 0x100000

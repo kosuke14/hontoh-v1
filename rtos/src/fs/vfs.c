@@ -552,13 +552,16 @@ int hontoh_fs_init(void)
 		return 0;
 	}
 
+	/* Mount the NAND asset archive first: the UI fonts/languages are on
+	 * NAND and must be available even if the SD card is absent/slow. */
+	vfs_assetfs_try_mount();
+
 	/* f_mount with opt=1 forces immediate mount: this runs
 	 * disk_initialize(0) and reads the boot sector. */
 	res = f_mount(&g_fatfs_tf, "0:", 1);
 	if (res != FR_OK) {
 		g_mounted = 0;
 		vfs_unlock();
-		vfs_assetfs_try_mount();
 		return -1;		/* no card / no FAT volume */
 	}
 	g_mounted = 1;
@@ -567,7 +570,6 @@ int hontoh_fs_init(void)
 	vfs_ensure_data_root();
 
 	vfs_unlock();
-	vfs_assetfs_try_mount();
 	return 0;
 }
 
