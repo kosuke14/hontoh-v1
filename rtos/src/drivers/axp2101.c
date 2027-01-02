@@ -6,7 +6,8 @@
  * Bare-metal port of the stock axp2101.ko / compas kit/modules/axp2101 with
  * the settings the stock /root/module_driver/axp2101.sh passes:
  *
- *   charge_voltage_limit=4400  REG64h selector 4 (4.40 V)
+ *   charge_voltage_limit=4400  REG64h selector 5 (4.40 V; table 1=4.00,
+ *                              2=4.10, 3=4.20, 4=4.35, 5=4.40 V)
  *   charge_term_current=100    REG63h 100 mA, termination enabled
  *   constant charge current    480 mA (stock dt) -> REG62h selector 10
  *   input current limit        500 mA (compas default) -> REG16h selector 1
@@ -112,7 +113,7 @@
 #define AXP_CHARGE_CURRENT_MA	480	/* stock dt constant charge current */
 #define AXP_CHARGE_TERM_MA	100	/* stock charge_term_current */
 #define AXP_INPUT_LIMIT_MA	500	/* compas default */
-#define AXP_PRECHARGE_MA	50	/* stock dt precharge current */
+#define AXP_PRECHARGE_MA	100u	/* REG61h selector 4 (stock/compas) */
 #define AXP_CV_LIMIT_MV		4400	/* stock charge_voltage_limit */
 
 /* GPIO function codes (5-bit UAE codes of x1600_regs.h, duplicated so this
@@ -139,12 +140,28 @@ static void axp_delay_ms(uint32_t ms)
 
 static int axp_rd(uint8_t reg, uint8_t *val)
 {
-	return x1600_i2c_read_reg(AXP_BUS, AXP_I2C_ADDR, reg, val);
+	int ret;
+	unsigned int tries;
+
+	for (tries = 0; tries < 3u; tries++) {
+		ret = x1600_i2c_read_reg(AXP_BUS, AXP_I2C_ADDR, reg, val);
+		if (ret == 0)
+			return 0;
+	}
+	return ret;
 }
 
 static int axp_wr(uint8_t reg, uint8_t val)
 {
-	return x1600_i2c_write_reg(AXP_BUS, AXP_I2C_ADDR, reg, val);
+	int ret;
+	unsigned int tries;
+
+	for (tries = 0; tries < 3u; tries++) {
+		ret = x1600_i2c_write_reg(AXP_BUS, AXP_I2C_ADDR, reg, val);
+		if (ret == 0)
+			return 0;
+	}
+	return ret;
 }
 
 static int axp_upd(uint8_t reg, uint8_t mask, uint8_t val)
@@ -337,23 +354,22 @@ static uint8_t axp_iin_sel(uint32_t ma)
 	return (uint8_t)sel;
 }
 
-/* REG64h end of charge voltage selector.  Stock axp2101.ko charger_probe:
- * <4100->0, <4200->1, <4350->2, <4400->3, <4600->4, else 5, with the
- * hardware table 0=4.10, 1=4.15, 2=4.20, 3=4.35, 4=4.40, 5=4.50 V.
- * 4400 mV therefore selects 4 (4.40 V), never 5 (4.50 V). */
+/* REG64h end of charge voltage selector (stock axp2101.ko
+ * charger_probe and compas axp_cv_sel; AXP2101 datasheet/CHARGE_MANAGEMENT:
+ * 1=4.00, 2=4.10, 3=4.20, 4=4.35, 5=4.40 V).  The stock 4400 mV parameter
+ * therefore selects 5 (4.40 V).  Values above 4500 mV are rejected by
+ * hontoh_power_charger_set_limit(); stay at 4.40 V here. */
 static uint8_t axp_cv_sel(uint32_t mv)
 {
 	if (mv < 4100u)
-		return 0;
+		return 1;	/* 4.00 V */
 	if (mv < 4200u)
-		return 1;
+		return 2;	/* 4.10 V */
 	if (mv < 4350u)
-		return 2;
+		return 3;	/* 4.20 V */
 	if (mv < 4400u)
-		return 3;
-	if (mv < 4600u)
-		return 4;
-	return 5;
+		return 4;	/* 4.35 V */
+	return 5;		/* 4.40 V */
 }
 
 int hontoh_power_charger_set_limit(uint32_t voltage_mv, uint32_t current_ma)
@@ -514,80 +530,90 @@ int hontoh_power_init(void)
 {
 	uint8_t id, cfg;
 	unsigned int i;
+	unsigned int cfg_fail = 0;
+	unsigned int t;
 
 	if (pw_inited)
 		return pw_ok ? 0 : -1;
 	pw_inited = 1;
 
-	if (x1600_i2c_init(AXP_BUS, AXP_BUS_HZ) != 0)
+	if (x1600_i2c_init(AXP_BUS, AXP_BUS_HZ) != 0) {
+		pw_inited = 0;
 		return -1;
+	}
 
 	/* PMIC interrupt pin: held as input, unused (poll-based driver). */
 	x1600_gpio_set_func(PIN_PMU_INT, GPIO_FUNC_IN, 0);
 
-	if (axp_rd(AXP_CHIP_ID, &id) != 0) {
+	/* Chip ID read with retries: a cold PMIC/I2C bus may need a moment. */
+	id = 0;
+	for (t = 0; t < 3u; t++) {
+		if (axp_rd(AXP_CHIP_ID, &id) == 0)
+			break;
+		{
+			uint64_t end = x1600_ost_now_us() + 2000u;
+
+			while (x1600_ost_now_us() < end)
+				;
+		}
+	}
+	if (t == 3u) {
+		pw_inited = 0;	/* allow a later retry */
 		x1600_uart_puts("axp2101: PMIC not responding\n");
 		return -1;
 	}
 	id &= 0xcf;
 	if (id != AXP2101_CHIP_A && id != AXP2101_CHIP_B) {
+		pw_inited = 0;
 		x1600_uart_puts("axp2101: unexpected chip id\n");
 		return -1;
 	}
 	chip_b = (id == AXP2101_CHIP_B);
+	pw_ok = 1;	/* the PMIC answers; rail writes may proceed */
 
-	/* Chip setup, compas axp2101_dts_parse + charger probe + init_chip:
-	 *   COMM_CFG: PWROK behaviour, 16 s power key off
-	 *   VOFF 2.6 V, PWROK delay 0
-	 *   TS pin as battery temperature input with the charge thresholds
-	 *   CV 4.40 V (stock charge_voltage_limit), coin cell 3.0 V
-	 *   CHGLED function off, the LED driver owns the charging LED
-	 *   low warnings 15 %/0 %, precharge 50 mA
-	 *   termination 100 mA (stock charge_term_current), enabled
-	 *   input current limit 500 mA, constant charge current 480 mA
-	 *   battery detection on, BATFET on, VBAT/TS ADCs on
-	 */
-	if (axp_upd(AXP_COMM_CFG, 0x0c, 0x0c) != 0 ||
-	    axp_wr(AXP_VOFF, 0x00) != 0 ||
-	    axp_upd(AXP_PWROK_SEQ, 0x03, 0x00) != 0 ||
-	    axp_wr(AXP_TS_CTRL, 0x0e) != 0 ||
-	    axp_upd(AXP_CV, 0x07, axp_cv_sel(AXP_CV_LIMIT_MV)) != 0 ||
-	    axp_upd(AXP_BTN_CHG_CV, 0x07, 3) != 0 ||
-	    axp_upd(AXP_CHGLED, 0x07, 0x00) != 0 ||
-	    axp_wr(AXP_LOW_WARN, 0xa0) != 0 ||
-	    axp_upd(AXP_IPRECHG, 0x0f, AXP_PRECHARGE_MA / 25u) != 0 ||
-	    axp_upd(AXP_ITERM, 0x1f,
-		    (uint8_t)(0x10 | AXP_CHARGE_TERM_MA / 25)) != 0 ||
-	    axp_upd(AXP_IIN_LIM, 0x07, axp_iin_sel(AXP_INPUT_LIMIT_MA)) != 0 ||
-	    axp_upd(AXP_ICC, 0x1f, axp_icc_sel(AXP_CHARGE_CURRENT_MA)) != 0 ||
-	    axp_wr(AXP_BAT_DET, 0x01) != 0 ||
-	    axp_wr(AXP_BATFET_CTRL, 0x00) != 0 ||
-	    axp_wr(AXP_TS_VLTF_CHG, 0x2c) != 0 ||
-	    axp_wr(AXP_TS_VHTF_CHG, 0x66) != 0)
-		goto io_fail;
+	/* Chip setup, compas axp2101_dts_parse + charger probe + init_chip.
+	 * Like the stock/compas drivers, optional charger/TS/ADC settings are
+	 * best effort: a failure here must never stop the boot rails (and the
+	 * LCD supplies bldo1/bldo2) from being configured. */
+	cfg_fail += axp_upd(AXP_COMM_CFG, 0x0c, 0x0c) != 0;
+	cfg_fail += axp_wr(AXP_VOFF, 0x00) != 0;
+	cfg_fail += axp_upd(AXP_PWROK_SEQ, 0x03, 0x00) != 0;
+	cfg_fail += axp_upd(AXP_TS_CTRL, 0x0a, 0x00) != 0;
+	cfg_fail += axp_upd(AXP_CV, 0x07, axp_cv_sel(AXP_CV_LIMIT_MV)) != 0;
+	cfg_fail += axp_upd(AXP_BTN_CHG_CV, 0x07, 3) != 0;
+	cfg_fail += axp_upd(AXP_CHGLED, 0x07, 0x00) != 0;
+	cfg_fail += axp_wr(AXP_LOW_WARN, 0xa0) != 0;
+	cfg_fail += axp_upd(AXP_IPRECHG, 0x0f,
+			    (uint8_t)(AXP_PRECHARGE_MA / 25u)) != 0;
+	cfg_fail += axp_upd(AXP_ITERM, 0x1f,
+			    (uint8_t)(0x10 | AXP_CHARGE_TERM_MA / 25)) != 0;
+	cfg_fail += axp_upd(AXP_IIN_LIM, 0x07,
+			    axp_iin_sel(AXP_INPUT_LIMIT_MA)) != 0;
+	cfg_fail += axp_upd(AXP_ICC, 0x1f,
+			    axp_icc_sel(AXP_CHARGE_CURRENT_MA)) != 0;
+	cfg_fail += axp_wr(AXP_BAT_DET, 0x04) != 0;
+	cfg_fail += axp_wr(AXP_TS_H, 0x00) != 0;
+	cfg_fail += axp_wr(AXP_BATFET_CTRL, 0x00) != 0;
+	cfg_fail += axp_wr(AXP_TS_VLTF_CHG, 0x2c) != 0;
+	cfg_fail += axp_wr(AXP_TS_VHTF_CHG, 0x66) != 0;
+	/* ADC enable is two consecutive registers: 0x30=0x02, 0x31=0x08. */
+	cfg_fail += axp_wr(AXP_ADC_EN, 0x02) != 0;
+	cfg_fail += axp_wr(AXP_ADC_EN + 1, 0x08) != 0;
 
-	{
-		uint8_t adc_en[2] = { 0x02, 0x08 };
-
-		if (x1600_i2c_write(AXP_BUS, AXP_I2C_ADDR, adc_en, 2) != 0)
-			goto io_fail;
-	}
-
-	/* Boot-time regulator configuration from the stock axp2101.sh. */
+	/* Boot-time regulator configuration from the stock axp2101.sh.
+	 * Attempt every rail even if one write fails. */
 	for (i = 0; i < sizeof(axp_boot_rails) / sizeof(axp_boot_rails[0]); i++) {
 		if (hontoh_power_regulator_set_voltage(axp_boot_rails[i].name,
-						       axp_boot_rails[i].mv) != 0) {
-			x1600_uart_puts("axp2101: boot rail voltage rejected\n");
-			return -1;
-		}
+						       axp_boot_rails[i].mv) != 0)
+			cfg_fail++;
 		if (axp_boot_rails[i].on &&
 		    hontoh_power_regulator_enable(axp_boot_rails[i].name, 1) != 0)
-			goto io_fail;
+			cfg_fail++;
 	}
 
 	/* Charging on (compas axp_charge_enable_write). */
-	if (axp_upd(AXP_MODULE_EN, MODULE_EN_CHARGE, MODULE_EN_CHARGE) != 0)
-		goto io_fail;
+	cfg_fail += axp_upd(AXP_MODULE_EN, MODULE_EN_CHARGE,
+			    MODULE_EN_CHARGE) != 0;
 
 	/* Is the gauge already running its model (stock firmware left it
 	 * running)?  If not, it is loaded lazily when the CW2015 gauge is
@@ -595,12 +621,9 @@ int hontoh_power_init(void)
 	if (axp_rd(AXP_GAUGE_CFG, &cfg) == 0)
 		gauge_ok = (cfg & GAUGE_CFG_SRAM) != 0;
 
-	pw_ok = 1;
+	if (cfg_fail)
+		x1600_uart_puts("axp2101: some optional settings failed\n");
 	return 0;
-
-io_fail:
-	x1600_uart_puts("axp2101: register access failed\n");
-	return -1;
 }
 
 /* Cut the SoC supply: AXP_COMM_CFG bit 0 (compas axp20x_power_off). */

@@ -112,7 +112,10 @@ static int vformat(struct out_ctx *o, const char *fmt, va_list ap)
 		}
 		for (;;) {
 			if (*fmt == 'l') { lng++; fmt++; }
-			else if (*fmt == 'z') { lng = 2; fmt++; }
+			/* size_t/ssize_t are 32-bit on this o32 MIPS ABI:
+			 * consume one 4-byte vararg slot, like int/long,
+			 * not an 8-byte long long. */
+			else if (*fmt == 'z') { lng = 1; fmt++; }
 			else break;
 		}
 		c = *fmt++;

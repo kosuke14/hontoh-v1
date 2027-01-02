@@ -58,9 +58,9 @@ note below):
   text 15.79 MB + data 0.06 MB + bss 14.52 MB ≈ **30.4 MB**, -O2
   **30.2 MB**. Region: `ram` 48 MiB (0x81000000..0x84000000) with a
   link-time `ASSERT(_heap_start < _heap_end)`. Current -O2 build:
-  `_end`/`_heap_start` = 0x82EE38B0 → **~16.1 MiB** heap to
-  `_heap_end` = 0x83F00000; boot stack grows down from `_stack_top` =
-  0x83FF0000 (top 1 MiB reserved for it).
+  `_end`/`_heap_start` = 0x82EE88B0 → **~16.0 MiB** heap to
+  `_heap_end` = 0x83EF0000; boot stack grows down from `_stack_top` =
+  0x83FF0000 (1 MiB, `0x83EF0000..0x83FF0000`, disjoint from the heap).
 - TLS is now fully wired: `.tdata`/`.tbss` are placed by the script with
   `_tls_start`/`_tls_filesz` (4 B) /`_tls_memsz` (0x2AD4 ≈ 10.8 KB at
   -O0), and `tron_port_x1600.c` allocates a heap block per task (copy
@@ -106,7 +106,7 @@ by the glue.
 
 ## What the glue provides (all native, no Linux forwarding)
 
-`rtos/player/glue_*.c` (≈1.9k lines, 9 files):
+`rtos/player/glue_*.c` (10 files):
 
 - **time** (`glue_time.c`): clocks/sleeps over `x1600_ost_now_us()` and
   `tk_sleep_us`/`tk_dly_tsk`; wall clock pinned to the `get_fattime()`
@@ -140,7 +140,13 @@ by the glue.
   nearbyint ±f, fmin/fmax/fmod, ldexp, cbrt). Transcendentals
   deliberately unresolved (see plan).
 - **setjmp** (`glue_setjmp.c`): MIPS32r2 o32 `_setjmp`/`longjmp`/
-  `__sigsetjmp` in the glibc jmp_buf layout (FreeType's ftsystem needs it).
+  `__sigsetjmp` in the glibc jmp_buf layout.
+- **FreeType stream** (`glue_freetype.c`): `--wrap=FT_New_Face` opens each
+  font through `FT_Open_Face` with a streaming `FT_Stream` over the VFS fd,
+  avoiding ftsystem.o's whole-file malloc fallback for the ~12.4 MB font
+  set.  (Late-1.1.5 note: the runtime gap text below about console writes
+  and cookie streams is superseded by 1.1.5: fds 0..2 go to the UART and
+  cookie writes reach the stamp callback.)
 
 **Documented runtime gaps in the glue** (not hidden): fd 1/2 raw writes are
 refused by the VFS (console output via `write(1)`, the crash handler, and
@@ -219,4 +225,4 @@ follow-up work landed:
 Still hardware-dependent/partial: Wi-Fi/BT/USB controller drivers, Apple
 Music GrandSlam fingerprint behaviour under mbedTLS, and on-device validation
 of all X1600E peripheral drivers.  A hardware-less QEMU Malta foundation run
-passes 13/13 selftests.
+passes 14/14 selftests (including CP1 preemption).

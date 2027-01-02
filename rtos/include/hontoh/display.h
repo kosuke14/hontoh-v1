@@ -6,6 +6,16 @@
 #define HONTOH_SCREEN_WIDTH  240
 #define HONTOH_SCREEN_HEIGHT 320
 
+/* Boot handoff between stage-1 (0x80F00000) and the player (0x81000000).
+ * Stage-1 writes MAGIC to this RAM word once the ST7789 panel, SLCD bus and
+ * backlight are up.  The player's statically-linked copy of the display
+ * driver checks it in x1600_display_init() so it adopts the live panel
+ * instead of resetting/reinitialising it (which would blank the splash and
+ * could fail independently of the working stage-1 setup).  The address is
+ * in the unused top of the loader's 1 MiB window, between the two images. */
+#define HONTOH_DISPLAY_HANDOFF_ADDR  0x80FFFFF0u
+#define HONTOH_DISPLAY_HANDOFF_MAGIC 0x48444D31u	/* "HDM1" */
+
 struct hontoh_rect {
 	uint16_t x;
 	uint16_t y;

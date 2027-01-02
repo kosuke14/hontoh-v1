@@ -9,7 +9,10 @@
  *
  *   1. saves a full register frame on the *current task's* stack (each task
  *      owns its stack, so ISR frames and voluntary-switch frames have the
- *      same shape and are interchangeable),
+ *      same shape and are interchangeable).  The frame carries the integer
+ *      registers, HI/LO, CP0 state and the complete CP1 state (32 x 32-bit
+ *      FPRs and FCSR): the player is a hard-float MIPS32r2 image, so a
+ *      preempting context switch must preserve the FPU registers too.
  *   2. calls the C dispatcher tron_port_trap(frame) which acks the timer,
  *      runs the tick hook, expires deadlines and picks the next task,
  *   3. restores the winning task's frame and eret's.
@@ -35,7 +38,9 @@
 	.equ FR_SR,   140	/* pre-trap Status (EXL=1) */
 	.equ FR_CAUSE,144
 	.equ FR_BA,   148	/* BadVAddr (diagnostics) */
-	.equ FRAME_SZ,160
+	.equ FR_FPR0, 160	/* $f0..$f31, 4 bytes each (FR=0, 32-bit FPRs) */
+	.equ FR_FCSR, 288	/* FPU control/status register */
+	.equ FRAME_SZ,304	/* FPRs end at 288, FCSR + pad to 16-byte size */
 
 /* ------------------------------------------------------------------ */
 /* Vector page                                                         */
@@ -126,6 +131,44 @@ trap_handler_full:
 	mfhi	$k0
 	sw	$k0, FR_HI($k1)
 
+	/* CP1 state: every FPR (32-bit, FR=0 like the o32 ABI) and FCSR.
+	 * Status.CU1 is set for the whole image, so CP1 is reachable here
+	 * even with EXL=1. */
+	swc1	$f0,  FR_FPR0+0($k1)
+	swc1	$f1,  FR_FPR0+4($k1)
+	swc1	$f2,  FR_FPR0+8($k1)
+	swc1	$f3,  FR_FPR0+12($k1)
+	swc1	$f4,  FR_FPR0+16($k1)
+	swc1	$f5,  FR_FPR0+20($k1)
+	swc1	$f6,  FR_FPR0+24($k1)
+	swc1	$f7,  FR_FPR0+28($k1)
+	swc1	$f8,  FR_FPR0+32($k1)
+	swc1	$f9,  FR_FPR0+36($k1)
+	swc1	$f10, FR_FPR0+40($k1)
+	swc1	$f11, FR_FPR0+44($k1)
+	swc1	$f12, FR_FPR0+48($k1)
+	swc1	$f13, FR_FPR0+52($k1)
+	swc1	$f14, FR_FPR0+56($k1)
+	swc1	$f15, FR_FPR0+60($k1)
+	swc1	$f16, FR_FPR0+64($k1)
+	swc1	$f17, FR_FPR0+68($k1)
+	swc1	$f18, FR_FPR0+72($k1)
+	swc1	$f19, FR_FPR0+76($k1)
+	swc1	$f20, FR_FPR0+80($k1)
+	swc1	$f21, FR_FPR0+84($k1)
+	swc1	$f22, FR_FPR0+88($k1)
+	swc1	$f23, FR_FPR0+92($k1)
+	swc1	$f24, FR_FPR0+96($k1)
+	swc1	$f25, FR_FPR0+100($k1)
+	swc1	$f26, FR_FPR0+104($k1)
+	swc1	$f27, FR_FPR0+108($k1)
+	swc1	$f28, FR_FPR0+112($k1)
+	swc1	$f29, FR_FPR0+116($k1)
+	swc1	$f30, FR_FPR0+120($k1)
+	swc1	$f31, FR_FPR0+124($k1)
+	cfc1	$k0, $31
+	sw	$k0, FR_FCSR($k1)
+
 	move	$sp, $k1		/* C code runs on the frame */
 	move	$a0, $k1
 	jal	tron_port_trap
@@ -162,6 +205,41 @@ trap_handler_full:
 	lw	$30, 120($k1)
 	lw	$31, 124($k1)
 
+	/* CP1 state: restore all FPRs and FCSR before returning to the task. */
+	lwc1	$f0,  FR_FPR0+0($k1)
+	lwc1	$f1,  FR_FPR0+4($k1)
+	lwc1	$f2,  FR_FPR0+8($k1)
+	lwc1	$f3,  FR_FPR0+12($k1)
+	lwc1	$f4,  FR_FPR0+16($k1)
+	lwc1	$f5,  FR_FPR0+20($k1)
+	lwc1	$f6,  FR_FPR0+24($k1)
+	lwc1	$f7,  FR_FPR0+28($k1)
+	lwc1	$f8,  FR_FPR0+32($k1)
+	lwc1	$f9,  FR_FPR0+36($k1)
+	lwc1	$f10, FR_FPR0+40($k1)
+	lwc1	$f11, FR_FPR0+44($k1)
+	lwc1	$f12, FR_FPR0+48($k1)
+	lwc1	$f13, FR_FPR0+52($k1)
+	lwc1	$f14, FR_FPR0+56($k1)
+	lwc1	$f15, FR_FPR0+60($k1)
+	lwc1	$f16, FR_FPR0+64($k1)
+	lwc1	$f17, FR_FPR0+68($k1)
+	lwc1	$f18, FR_FPR0+72($k1)
+	lwc1	$f19, FR_FPR0+76($k1)
+	lwc1	$f20, FR_FPR0+80($k1)
+	lwc1	$f21, FR_FPR0+84($k1)
+	lwc1	$f22, FR_FPR0+88($k1)
+	lwc1	$f23, FR_FPR0+92($k1)
+	lwc1	$f24, FR_FPR0+96($k1)
+	lwc1	$f25, FR_FPR0+100($k1)
+	lwc1	$f26, FR_FPR0+104($k1)
+	lwc1	$f27, FR_FPR0+108($k1)
+	lwc1	$f28, FR_FPR0+112($k1)
+	lwc1	$f29, FR_FPR0+116($k1)
+	lwc1	$f30, FR_FPR0+120($k1)
+	lwc1	$f31, FR_FPR0+124($k1)
+	lw	$k0, FR_FCSR($k1)
+	ctc1	$k0, $31
 	lw	$k0, FR_HI($k1)
 	mthi	$k0
 	lw	$k0, FR_LO($k1)

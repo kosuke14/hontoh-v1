@@ -47,8 +47,39 @@ static void put_hex(uint32_t v)
     puts_raw(b);
 }
 
+static int g_display_up;
+
+static void splash_solid(uint16_t color)
+{
+    uint16_t *fb = x1600_display_fb();
+    uint32_t n = HONTOH_SCREEN_WIDTH * HONTOH_SCREEN_HEIGHT;
+
+    while (n--)
+        *fb++ = color;
+    x1600_display_flush(NULL);
+}
+
+/* Small, cheap progress mark in the top-left corner (visible without
+ * changing the white background): blue = archive mounted, green = player.gz
+ * read, yellow = inflated.  Red = stage-1 failure. */
+static void splash_mark(uint16_t color)
+{
+    struct hontoh_rect r = { 0, 0, 32, 32 };
+    uint16_t *fb = x1600_display_fb();
+    uint16_t y, x;
+
+    if (!g_display_up)
+        return;
+    for (y = 0; y < r.h; y++)
+        for (x = 0; x < r.w; x++)
+            fb[(uint32_t)y * HONTOH_SCREEN_WIDTH + x] = color;
+    x1600_display_flush(&r);
+}
+
 static void fail(const char *msg, uint32_t code)
 {
+    if (g_display_up)
+        splash_solid(0xF800u);	/* red: stage-1 failed, see UART reason */
     puts_raw("stage1: FAIL ");
     puts_raw(msg);
     puts_raw(" ");
@@ -111,6 +142,7 @@ int main(void)
 {
     int fd = -1;
     off_t end = 0;
+    off_t image_size = 0;
     uint8_t *in = (uint8_t *)(uintptr_t)GZ_IN_BASE;
     const uint8_t *p;
     size_t gz_len, hdr, isize;
@@ -124,6 +156,8 @@ int main(void)
                         X1600_GPIO_PULL_NONE);
 
     x1600_platform_early_init();
+    /* No panel handoff is valid until this stage-1 has brought it up. */
+    *(volatile uint32_t *)(uintptr_t)HONTOH_DISPLAY_HANDOFF_ADDR = 0u;
 
     /* Bring up the panel and light the backlight before anything else
      * that can fail or stall (console UART, NAND, inflate, player): a
@@ -132,12 +166,10 @@ int main(void)
      * idempotent; the player re-initialises them when it starts. */
     disp_rc = x1600_display_init();
     if (disp_rc == 0) {
-        uint16_t *fb = x1600_display_fb();
-        uint32_t n = HONTOH_SCREEN_WIDTH * HONTOH_SCREEN_HEIGHT;
-
-        while (n--)
-            *fb++ = 0xffffu;	/* white */
-        x1600_display_flush(NULL);
+        g_display_up = 1;
+        splash_solid(0xffffu);	/* white boot splash */
+        *(volatile uint32_t *)(uintptr_t)HONTOH_DISPLAY_HANDOFF_ADDR =
+            HONTOH_DISPLAY_HANDOFF_MAGIC;
     }
     (void)hontoh_backlight_init();
     hontoh_backlight_set(100);
@@ -152,12 +184,10 @@ int main(void)
         puts_raw(" (retrying)\n");
         disp_rc = x1600_display_init();
         if (disp_rc == 0) {
-            uint16_t *fb = x1600_display_fb();
-            uint32_t n = HONTOH_SCREEN_WIDTH * HONTOH_SCREEN_HEIGHT;
-
-            while (n--)
-                *fb++ = 0xffffu;
-            x1600_display_flush(NULL);
+            g_display_up = 1;
+            splash_solid(0xffffu);
+            *(volatile uint32_t *)(uintptr_t)HONTOH_DISPLAY_HANDOFF_ADDR =
+                HONTOH_DISPLAY_HANDOFF_MAGIC;
             puts_raw("stage1: display ok on retry\n");
         } else {
             puts_raw("stage1: display still failed ");
@@ -177,21 +207,25 @@ int main(void)
     puts_raw(", archive at ");
     put_hex(hontoh_assetfs_get_base());
     puts_raw("\n");
+    splash_mark(0x001Fu);	/* blue: archive mounted */
 
     if (hontoh_assetfs_open(PLAYER_PATH, 0 /* O_RDONLY */, &fd) != 1)
         fail("open player archive entry", (uint32_t)(int32_t)errno);
-    if (hontoh_assetfs_lseek(fd, 0, 2 /* SEEK_END */, &end) != 1 ||
-        end <= 0 || (uint32_t)end > GZ_IN_MAX)
-        fail("player image size", (uint32_t)end);
-    if (hontoh_assetfs_lseek(fd, 0, 0 /* SEEK_SET */, &end) != 1)
-        fail("rewind", 0);
+    if (hontoh_assetfs_lseek(fd, 0, 2 /* SEEK_END */, &image_size) != 1 ||
+        image_size <= 0 || (uint32_t)image_size > GZ_IN_MAX)
+        fail("player image size", (uint32_t)image_size);
+    /* Keep image_size intact: the lseek output parameter is overwritten
+     * with the new offset (0) on rewind. */
+    if (hontoh_assetfs_lseek(fd, 0, 0 /* SEEK_SET */, &end) != 1 ||
+        end != 0)
+        fail("rewind", (uint32_t)end);
 
     gz_len = 0;
-    while (gz_len < (size_t)end) {
+    while (gz_len < (size_t)image_size) {
         ssize_t n = 0;
         /* read up to 64KB at a time through the asset hook */
         extern int hontoh_assetfs_read(int fd, void *buf, size_t count, ssize_t *out);
-        uint32_t chunk = (uint32_t)((size_t)end - gz_len);
+        uint32_t chunk = (uint32_t)((size_t)image_size - gz_len);
         if (chunk > 65536u)
             chunk = 65536u;
         if (hontoh_assetfs_read(fd, in + gz_len, chunk, &n) != 1 || n <= 0)
@@ -202,6 +236,7 @@ int main(void)
         int rc = 0;
         (void)hontoh_assetfs_close(fd, &rc);
     }
+    splash_mark(0x07E0u);	/* green: compressed player read */
 
     if (gz_len < 18 || in[0] != 0x1f || in[1] != 0x8b || in[2] != 8)
         fail("not a gzip stream", (uint32_t)gz_len);
@@ -242,6 +277,7 @@ int main(void)
             fail("inflate failed", (uint32_t)out);
     }
     flush_caches_all();
+    splash_mark(0xFFE0u);	/* yellow: inflated, about to jump */
     puts_raw("stage1: jumping to player\n");
     {
         void (*entry)(void) = (void (*)(void))(uintptr_t)PLAYER_ENTRY;

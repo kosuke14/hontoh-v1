@@ -420,6 +420,63 @@ static void test_tls(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* 10. CP1 (hard-float) context preservation across preemption           */
+/* ------------------------------------------------------------------ */
+/* The player is a hard-float MIPS32r2 image and its pthread shim makes
+ * every worker a preemptively scheduled task, so the trap frame must
+ * carry the FPU registers.  Two equal-priority tasks keep four FP
+ * accumulators live across many timer ticks; every FP register the
+ * other task touches would clobber them if vector.S did not save CP1. */
+static volatile uint32_t g_fpu_iters = 50000;
+static volatile double g_fpu_res[2] = { -1.0, -1.0 };
+
+static void t_fpu_worker(VP_INT exinf)
+{
+	int id = (int)exinf;
+	double base = id ? 2.0 : 1.0;
+	double a = base, b = base, c = base, d = base;
+
+	for (volatile uint32_t i = 0; i < g_fpu_iters; i++) {
+		a += 0.5;
+		b += 0.25;
+		c += 0.125;
+		d += 0.0625;
+	}
+	g_fpu_res[id] = (a + b) + (c + d);
+	tk_ext_tsk();
+}
+
+static void test_fpu_context(void)
+{
+	T_CTSK c;
+	ID w0, w1;
+
+	c.tskatr = TA_HLNG; c.exinf = 0; c.task = t_fpu_worker;
+	c.itskpri = 20; c.stksz = STKSZ; c.stk = NULL; c.name = "fpu0";
+	w0 = tk_cre_tsk(&c);
+	c.exinf = 1; c.name = "fpu1";
+	w1 = tk_cre_tsk(&c);
+	if (!TMOOK(w0) || !TMOOK(w1)) {
+		report("fpu context: create", 0);
+		return;
+	}
+	g_fpu_res[0] = g_fpu_res[1] = -1.0;
+	tk_sta_tsk(w0, 0);	/* lower priority than main: just made runnable */
+	tk_sta_tsk(w1, 1);
+	for (int i = 0; i < 300; i++) {
+		if (g_fpu_res[0] >= 0.0 && g_fpu_res[1] >= 0.0)
+			break;
+		tk_dly_tsk(10);
+	}
+	{
+		double want0 = 4.0 * 1.0 + (double)g_fpu_iters * 0.9375;
+		double want1 = 4.0 * 2.0 + (double)g_fpu_iters * 0.9375;
+		report("fpu context across preemption",
+		       g_fpu_res[0] == want0 && g_fpu_res[1] == want1);
+	}
+}
+
+/* ------------------------------------------------------------------ */
 /* 10. freestanding runtime: heap + printf + string helpers             */
 /* ------------------------------------------------------------------ */
 void *malloc(size_t n);
@@ -491,6 +548,7 @@ void selftest_run(void)
 	test_stack_exhaust();
 	test_slot_reuse();
 	test_tls();
+	test_fpu_context();
 	test_runtime();
 
 	con_puts("--- selftest: ");

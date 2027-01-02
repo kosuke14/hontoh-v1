@@ -96,7 +96,10 @@ void free(void *p);
  * HWREna.ULR (reg 7 sel 0, bit 29) enabled. */
 #define HWRENA_ULR	(1u << 29)
 
-/* Exception frame as laid out by vector.S (offsets 4*i for r[i]). */
+/* Exception frame as laid out by vector.S (offsets 4*i for r[i]).
+ * The player is hard-float: the frame also holds the complete MIPS32r2 CP1
+ * state (32 x 32-bit FPRs with FR=0, plus FCSR), saved and restored on
+ * every trap/context switch. */
 struct port_frame {
 	uint32_t r[32];
 	uint32_t hi;
@@ -105,9 +108,12 @@ struct port_frame {
 	uint32_t sr;
 	uint32_t cause;
 	uint32_t badv;
-	uint32_t pad0, pad1;	/* keep FRAME_SZ (160, 8-byte aligned) in step */
+	uint32_t pad0, pad1;	/* offsets 152/156, keep FPR block at 160 */
+	uint32_t fpr[32];	/* $f0..$f31, 32-bit FPRs (FR=0)            */
+	uint32_t fcsr;		/* CP1 control/status register (reg 31)     */
+	uint32_t pad2, pad3, pad4; /* keep FRAME_SZ (304, 16-byte) in step */
 };
-_Static_assert(sizeof(struct port_frame) == 160,
+_Static_assert(sizeof(struct port_frame) == 304,
 	       "port_frame layout must match vector.S");
 
 /* ---- port task states / switch kinds -------------------------------- */

@@ -17,9 +17,13 @@ TempoTec V1 cloner package). In particular:
 - V1 display: ST7789V on the DPU smart-LCD bus; `SLCD_CFG = 0x01100140`
   (DBI type 010 (8080), TE anti-jitter, WR_DP, TE_DP; DISP_COM = 0x62 (bits 5/6 set, IF_SEL=2, dither off)), stock panel pixel clock ~5 MHz from MPLL.
   Stage-1/panel rails come from AXP2101 bldo1/bldo2.
-- AXP2101 CV table: 0=4.10, 1=4.15, 2=4.20, 3=4.35, 4=4.40, 5=4.50 V
-  (stock 4400 mV selects 4); stock charge current 480 mA, precharge
-  50 mA, termination 100 mA. Power-off is COMM_CFG bit 0.
+- AXP2101 CV table (REG64h): 1=4.00, 2=4.10, 3=4.20, 4=4.35, 5=4.40 V
+  (stock 4400 mV selects 5 = 4.40 V); stock charge current 480 mA,
+  precharge 100 mA, termination 100 mA. Power-off is COMM_CFG bit 0.
+- Stage-1 hands the live ST7789 panel to the player via magic `HDM1` at
+  `0x80FFFFF0`; the player must not reset/reinit an already-live panel.
+- X1600E L1 D/I caches are 16 KiB, 32-byte lines; the port trap frame must
+  preserve CP1 (32 x 32-bit FPRs + FCSR) because the player is hard-float.
 - V1 headset switch node reads **1 with sockets empty, 0 plugged**
   (player `headset_switch_idle_one`), SADC ch1; wired remote buttons are
   on SADC ch2 with `earpods_adc` input device and aldo4 mic bias.

@@ -365,8 +365,15 @@ static char *gen_max_brightness(char *buf, size_t cap)
 static void display_ensure(void)
 {
 	if (!g_disp_ready) {
-		x1600_display_init();
-		g_disp_ready = 1;
+		int rc = x1600_display_init();
+
+		if (rc == 0) {
+			g_disp_ready = 1;
+		} else {
+			/* Leave g_disp_ready clear so the next fb operation
+			 * retries; do not silently latch a dead panel. */
+			x1600_uart_puts("fb: display init failed\n");
+		}
 	}
 }
 

@@ -99,15 +99,16 @@ Disassembly of the actual V1 SPL (`/tmp/opencode/spl_v1.asm`, linked at
   fallback path programs UART2 at the same 3,000,000 baud
   (`UART_CONSOLE_BAUD` in `rtos/src/platform/x1600/uart.c`).
 
-### Hontoh 1.1.4 stage-1 layout (implemented)
+### Hontoh 1.1.5 stage-1 layout (implemented)
 
 | Item | Address |
 |---|---|
 | Stage-1 loader (kernel-slot uImage payload) | linked/executed at `0x80F00000`, <= 1 MiB (`loader.ld` assert) |
 | Player link/entry | `0x81000000` |
 | `player.gz` staging buffer (8 MiB window) | `0x83000000` |
-| Player heap | from end of image (~`0x82EE38B0`) to `0x83F00000` |
-| Boot stack top | `0x83FF0000` |
+| Player heap | from end of image (~`0x82EE88B0`) to `0x83EF0000` |
+| Boot stack top | `0x83FF0000` (1 MiB, `0x83EF0000..0x83FF0000`, disjoint from heap) |
+| Panel handoff word (`HDM1`) | `0x80FFFFF0` (top of loader window) |
 
 Stage-1 sequence: white LED PC01 high -> ST7789 display/backlight init and
 white splash -> UART2 console (3,000,000 baud 8N1) -> SFC NAND init
@@ -130,7 +131,7 @@ jump to `0x81000000`.
   `pack_rtos_upt.sh` (`RTOS_ROOTFS_PART_MAX`, default 25165824) enforce
   **<= 0x01800000 (24 MiB)** so the OTA succeeds into `rootfs2` as well.
   Compression (type-2 zlib entries, files <= 700 KiB) brings the current
-  archive to ~23.77 MB (23,769,280 bytes) — under the limit.
+  archive to ~23.77 MB (23,770,496 bytes) — under the limit.
 - Kernel slot size: 5 MiB (`0x500000`) each.  The stage-1 uImage is
   <= 1 MiB; the host check defaults to a conservative 4 MiB.
 
@@ -157,10 +158,10 @@ jump to `0x81000000`.
   switch (`SADC ch1`, node `/sys/class/switch/headset/state`) reads **1
   with the sockets empty, 0 plugged**; wired remote buttons are on SADC
   ch2 (0-10/100-300/400-600 mV) with mic bias on aldo4.
-- Battery 1400 mAh; AXP2101 PMIC (CV table: 0=4.10, 1=4.15, 2=4.20,
-  3=4.35, 4=4.40, 5=4.50 V; stock 4400 mV selects 4, charge current
-  480 mA, precharge 50 mA, termination 100 mA; power-off via COMM_CFG
-  bit 0), CW2015 gauge, SGM31324 RGB LED.
+- Battery 1400 mAh; AXP2101 PMIC (REG64h CV table: 1=4.00, 2=4.10,
+  3=4.20, 4=4.35, 5=4.40 V; stock 4400 mV selects 5 = 4.40 V, charge
+  current 480 mA, precharge 100 mA (REG61h selector 4), termination
+  100 mA; power-off via COMM_CFG bit 0), CW2015 gauge, SGM31324 RGB LED.
 - On-device OTA: the `ota` partition at `0x4f80000` (mtd5) holds the slot
   selector; writing `ota:kernel2` and rebooting starts the stock Recovery
   OS (kernel2/rootfs2), which reads `v1.upt` from the SD card.
@@ -231,10 +232,12 @@ the panel unpowered.
   ~5 MHz (stock's divider clamps there); missing gamma+ byte `0x0E`
   restored; stage-1 panel rails are re-asserted when the player later
   calls display init (cold-boot PMIC retry).
-- **PMIC parity with stock `axp2101.ko`:** fixed the charge-voltage
-  selector off-by-one (4400 mV now selects 4 = 4.40 V, not 5 = 4.50 V);
-  charge current default 480 mA (selector 10) and precharge 50 mA match
-  the stock device tree.
+- **PMIC parity with stock `axp2101.ko`:** (1.1.3/1.1.4 had a wrong
+  private CV table and precharge; corrected in 1.1.5) verified compas /
+  stock mapping is REG64h 1=4.00, 2=4.10, 3=4.20, 4=4.35, 5=4.40 V, so
+  4400 mV selects 5 = 4.40 V; charge current 480 mA (selector 10),
+  precharge 100 mA (REG61h selector 4), termination 100 mA;
+  ADC enable 0x30=0x02, 0x31=0x08, TS_CTRL 0x0a->0, TS_H=0, BAT_DET=4.
 - **Headset / wired remote / keys:** `/sys/class/switch/headset/state`,
   `/sys/devices/platform/earpods_adc/earpods_adc/earpods_adc_sw` and a
   named `/dev/input/event3` (`earpods_adc`) expose SADC headset/remote
@@ -247,5 +250,72 @@ the panel unpowered.
   Recovery; `system()` handles `bootmode.sh`, `reboot` and `poweroff`;
   stdio `dup2` redirection and 64 stdio slots support logging and
   FreeType's open font files; `/usr/resource/bt_name` added.
-- Player heap/stack grew: heap now `_end..0x83F00000`, stack
-  `0x83FF0000` (1 MiB). Archive is 23,769,280 bytes (104 entries).
+- Player heap/stack grew: heap `_end..0x83EF0000`, stack
+  `0x83FF0000` (1 MiB, disjoint from the heap in 1.1.5). Archive is
+  23,770,496 bytes (104 entries).
+
+## 1.1.5 fixes — boot past the white screen (stage-1 rewind bug, CP1, fonts)
+
+Hardware test of 1.1.4 showed a full bluish-white screen with the backlight
+on.  The display register bring-up was working (stage-1 painted its white
+splash), but the loader then hung before the player ever started:
+
+- **Stage-1 clobbered the image size on rewind.**  It stored the
+  `/usr/resource/.boot/player.gz` size in `end` via
+  `hontoh_assetfs_lseek(fd, 0, SEEK_END, &end)`, then passed `&end` again to
+  the `SEEK_SET` rewind.  The lseek hook writes the new offset (0) through
+  its output pointer, so `end` became 0, the read loop read zero bytes, and
+  `fail("not a gzip stream", 0)` parked forever after the white splash.
+  1.1.5 keeps `image_size` in its own `off_t` and validates the rewind
+  output.  A host simulation against the real `rootfs.img` now reads all
+  5,556,446 bytes of `player.gz`, inflates 17,063,540 bytes with tinfl and
+  matches `hontoh-player.bin` byte-for-byte.
+
+- **Stage-1 → player panel handoff.**  Stage-1 records magic `HDM1` at
+  `0x80FFFFF0` once the ST7789 panel/SLCD/backlight are live.  The player's
+  `x1600_display_init()` adopts the live panel instead of resetting and
+  re-initialising it, so the splash stays up until the first LVGL frame and
+  a second PMIC/I2C bring-up cannot fail independently.  Stage-1 also paints
+  a small top-left progress square (blue = archive mounted, green =
+  `player.gz` read, yellow = inflated) and turns the whole screen red on any
+  later `fail()`; white with no square means display init failed/stuck.
+  The dead black-frame push in `x1600_display_init()` (it ran while
+  `display_ready` was still 0) now actually executes for the cold-init path,
+  and the player's `display_ensure()` only latches ready after success.
+
+- **Hard-float CP1 context save/restore.**  The player is a hard-float
+  MIPS32r2 image with preemptively scheduled tasks, but the trap frame only
+  saved GPRs/HI/LO/CP0.  1.1.5 extends the frame from 160 to 304 bytes to
+  save/restore all 32 32-bit FPRs and FCSR (`swc1`/`lwc1`, `cfc1`/`ctc1`)
+  in `rtos/src/vector.S` and `struct port_frame`.  The QEMU P5600 selftest
+  now includes a two-task FPU preemption test (14 passed, 0 failed).
+
+- **FreeType streams fonts instead of copying them whole.**  The prebuilt
+  `libfreetype.a` POSIX `FT_Stream_Open` falls back to
+  `malloc(file_size)` + full read when `mmap` fails (it always fails on
+  bare metal).  `fonts_init()` opens all UI/script/CJK faces at startup
+  (~12.4 MB of fonts vs a 16 MB heap), which would OOM in `gui_init()`.
+  1.1.5 links with `-Wl,--wrap=FT_New_Face` and adds
+  `rtos/player/glue_freetype.c`, which calls `FT_Open_Face()` with a custom
+  read-only `FT_Stream` over the VFS fd (assetfs or FatFs).  Font files are
+  read on demand; the host check with all ten opened faces retained ~0.7 MB
+  of FreeType heap instead of ~12 MB, and compressed assetfs fonts render
+  glyphs through the wrapper.
+
+- **Diagnostics/runtime fixes.**  `glue_stdio.c` now dispatches
+  `fprintf`/`fputs`/`fputc` on `fopencookie` streams to the cookie write
+  callback, so the player's timestamped `stdout`/`stderr` lines reach the
+  UART instead of being dropped with `EBADF`; `printf.c` treats `%zu`/`%zd`
+  as 32-bit (o32 `size_t`) instead of consuming a 64-bit vararg; the player
+  heap now ends at `0x83EF0000` so the top 1 MiB stack
+  (`0x83EF0000..0x83FF0000`) no longer overlaps the heap by 64 KiB.
+
+- **PMIC/I2C correction carried in 1.1.5.**  AXP2101 REG64h CV selector
+  5 = 4.40 V, precharge 100 mA (REG61h selector 4), ADC enable
+  `0x30=0x02, 0x31=0x08`, `TS_CTRL` 0x0a clear, `TS_H=0`, `BAT_DET=4`;
+  `hontoh_power_init()` retries the chip ID and treats optional
+  charger/ADC settings as best-effort so the display rails are always
+  configured.  The I2C master sets the controller's repeated-start bit on
+  the first read command after a write segment (compas `I2C_DC_RESTART`,
+  bit 10) and checks `TXABRT` early in both loops.  These match the
+  compas/stock drivers; they are not the 1.1.3 private CV table.

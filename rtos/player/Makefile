@@ -71,6 +71,7 @@ LDFLAGS   := $(ARCHFLAGS) -nostdlib -static \
 	     -Wl,--gc-sections \
 	     -Wl,--wrap=gb_core_create \
 	     -Wl,--wrap=gb_core_destroy \
+	     -Wl,--wrap=FT_New_Face \
 	     -Wl,--wrap=gb_core_load_file \
 	     -Wl,--wrap=gb_core_rom_name \
 	     -Wl,--wrap=gb_core_is_color \

@@ -233,11 +233,17 @@ int x1600_display_init(void)
 {
     int ret;
 
-    if (display_ready) {
-        /* Stage-1 already brought the panel up; re-assert the rails in
-         * case the PMIC was not answering that early (I2C/PMIC settling
-         * at cold boot).  Regulator writes are idempotent. */
-        (void)panel_power_on();
+    if (display_ready)
+        return 0;
+
+    /* Stage-1 already brought the panel, SLCD and backlight up and marked
+     * the handoff word.  Adopt that live panel: do not reset it (the white
+     * boot splash stays visible until the first UI frame) and do not depend
+     * on the PMIC/I2C answering a second time.  If the panel init itself
+     * ran inside this image, display_ready is set below. */
+    if (*(volatile uint32_t *)(uintptr_t)HONTOH_DISPLAY_HANDOFF_ADDR ==
+        HONTOH_DISPLAY_HANDOFF_MAGIC) {
+        display_ready = 1;
         return 0;
     }
 
@@ -262,12 +268,17 @@ int x1600_display_init(void)
          i < HONTOH_SCREEN_WIDTH * (uint32_t)HONTOH_SCREEN_HEIGHT; i++)
         display_fb[i] = 0x0000u;
 
+    /* Mark ready before flushing: x1600_display_flush_src() ignores
+     * requests until the panel is fully initialised. */
+    display_ready = 1;
     x1600_display_flush(NULL);
     /* Keep the glass lit from the first panel init; the player's power
      * manager applies the user's saved brightness later. */
     hontoh_backlight_set(100);
 
-    display_ready = 1;
+    /* Publish the same handoff a later initialisation (or stage-1) would. */
+    *(volatile uint32_t *)(uintptr_t)HONTOH_DISPLAY_HANDOFF_ADDR =
+        HONTOH_DISPLAY_HANDOFF_MAGIC;
     return 0;
 }
 

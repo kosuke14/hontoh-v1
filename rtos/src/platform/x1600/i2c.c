@@ -66,6 +66,7 @@
 /* I2C_DC */
 #define I2C_DC_STP	(1u << 9)
 #define I2C_DC_READ	(1u << 8)
+#define I2C_DC_REST	(1u << 10)
 
 #define I2C_ENB_I2CENB	(1u << 0)
 
@@ -266,12 +267,12 @@ static int i2c_hw_write_segment(struct i2c_hw_bus *b, const uint8_t *buf,
 		uint32_t sta, ab;
 
 		sta = i2c_rd(b, I2C_STA);
-		if ((sta & I2C_STA_TFE) &&
-		    (!end_stop || (sta & I2C_STA_MSTACT) == 0u))
-			break;
 		ab = i2c_rd(b, I2C_TXABRT);
 		if (ab)
 			return i2c_hw_abort(b, ab);
+		if ((sta & I2C_STA_TFE) &&
+		    (!end_stop || (sta & I2C_STA_MSTACT) == 0u))
+			break;
 		if (x1600_ost_now_us() - start >= timeout)
 			return I2C_ERR_TIMEOUT;
 	}
@@ -279,7 +280,7 @@ static int i2c_hw_write_segment(struct i2c_hw_bus *b, const uint8_t *buf,
 }
 
 static int i2c_hw_read_segment(struct i2c_hw_bus *b, uint8_t *buf,
-			       size_t len, int end_stop)
+			       size_t len, int end_stop, int restart)
 {
 	uint32_t timeout = i2c_deadline_us(len, b->hz);
 	uint64_t start;
@@ -296,7 +297,9 @@ static int i2c_hw_read_segment(struct i2c_hw_bus *b, uint8_t *buf,
 	/* Queue read commands and drain results in one loop, so reads
 	 * longer than the FIFO pair still flow (SDK paces the same way in
 	 * i2c_send_rcmd).  The last command carries STOP when asked; the
-	 * controller emits the (repeated) START by itself. */
+	 * first command carries RESTART when this read follows a write
+	 * segment (combined register write-then-read).  The controller
+	 * emits the repeated START for that command. */
 	start = x1600_ost_now_us();
 	while (got < len) {
 		uint32_t sta, ab;
@@ -305,6 +308,8 @@ static int i2c_hw_read_segment(struct i2c_hw_bus *b, uint8_t *buf,
 		if (queued < len && (sta & I2C_STA_TFNF)) {
 			uint32_t dc = I2C_DC_READ;
 
+			if (restart && queued == 0u)
+				dc |= I2C_DC_REST;
 			if (end_stop && queued + 1u == len)
 				dc |= I2C_DC_STP;
 			i2c_wr(b, I2C_DC, dc);
@@ -327,6 +332,12 @@ static int i2c_hw_read_segment(struct i2c_hw_bus *b, uint8_t *buf,
 		ret = i2c_wait(b, I2C_STA, I2C_STA_MSTACT, 0, timeout);
 		if (ret != I2C_OK)
 			return I2C_ERR_TIMEOUT;
+	}
+	{
+		uint32_t ab = i2c_rd(b, I2C_TXABRT);
+
+		if (ab)
+			return i2c_hw_abort(b, ab);
 	}
 	return I2C_OK;
 }
@@ -404,7 +415,7 @@ static int i2c_hw_transfer(struct i2c_hw_bus *b, uint8_t addr7,
 			goto out;
 	}
 	if (rxlen) {
-		ret = i2c_hw_read_segment(b, rx, rxlen, 1);
+		ret = i2c_hw_read_segment(b, rx, rxlen, 1, txlen != 0u);
 		if (ret != I2C_OK)
 			goto out;
 	}

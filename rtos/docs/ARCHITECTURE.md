@@ -63,7 +63,7 @@ until the bare-metal target is validated on hardware.
 - Stock U-Boot loads a legacy uImage at `0x80F00000` in kseg0 and jumps there.
   `rtos/link.x1600.ld` keeps entry `0x80F00000`.
 - RAM: 64 MB (`0x80000000..0x84000000` kseg0). Initial RTOS stack top:
-  `0x83F00000`.
+  `0x83EF0000` (1 MiB stack above, to `0x83FF0000`).
 - MMIO: uncached kseg1 (`0xAD000000 | phys`): e.g. UART0 `0xB0030000`, CPM
   `0xB0000000`, OST `0xB2000000`, INTC `0xB0001000`, GPIO `0xB0010000`.
 - Exception vector: CP0 EBase set to a 4 KB-aligned `.vector` section in the

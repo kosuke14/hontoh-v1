@@ -101,6 +101,7 @@ static int is_console(FILE *fp)
 }
 
 static int pushback_get(FILE *fp);	/* defined with ungetc() below */
+static int cookie_write_bytes(FILE *fp, const char *s, size_t n);
 
 /* Push n bytes out of one stream; returns n or -1 with errno set. */
 static int stream_write_bytes(FILE *fp, const char *s, size_t n)
@@ -114,6 +115,8 @@ static int stream_write_bytes(FILE *fp, const char *s, size_t n)
 		cons_write(s, n);
 		return (int)n;
 	}
+	if (g->magic == COOKIE_MAGIC)
+		return cookie_write_bytes(fp, s, n);
 	if (g->magic != VFS_FILE_MAGIC) {
 		errno = EBADF;
 		g->err = 1;
@@ -457,6 +460,24 @@ typedef struct {
 	cookie_seek_t seek;
 	cookie_close_t close;
 } cookie_stream_t;
+
+static int cookie_write_bytes(FILE *fp, const char *s, size_t n)
+{
+	cookie_stream_t *c = (cookie_stream_t *)fp;
+	ssize_t r;
+
+	if (!c->write) {
+		errno = EBADF;
+		c->head.err = 1;
+		return -1;
+	}
+	r = c->write(c->cookie, s, n);
+	if (r < 0) {
+		c->head.err = 1;
+		return -1;
+	}
+	return (int)r;
+}
 
 typedef struct {
 	struct glue_FILE head;
